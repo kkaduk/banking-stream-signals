@@ -104,7 +104,7 @@ services:
     environment:
       DEMO_ORACLE_ADMIN_PASSWORD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
       DEMO_ORACLE_APP_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
-      DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
+      DEMO_ENABLE_HNSW_INDEX: "${DEMO_ENABLE_HNSW_INDEX:-false}"
     volumes:
       - ./docker/oracle/init.sh:/demo/init.sh:ro
       - ../signal-oracle/src/main/resources/oracle:/demo/sql:ro
@@ -131,6 +131,7 @@ services:
       dockerfile: signal-demo/docker/Dockerfile.service
     environment:
       SIGNAL_SERVICE_ADDRESS: 0.0.0.0
+      SIGNAL_SERVICE_PORT: "8086"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       ORACLE_JDBC_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       ORACLE_USER: signal_app

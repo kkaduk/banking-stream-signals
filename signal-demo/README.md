@@ -9,16 +9,39 @@ Use Java 17 or newer, Maven, and Docker with the Compose v2 plugin. Allow about 
 From the repository root, build the JARs and runtime images. Execute each setup stage after the previous one completes.
 
 ```bash
-mvn verify
-docker compose -f signal-demo/compose.yaml build
-docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 kafka oracle jobmanager taskmanager
-docker compose -f signal-demo/compose.yaml run --rm kafka-init
-docker compose -f signal-demo/compose.yaml run --rm oracle-init
-docker compose -f signal-demo/compose.yaml run --rm flink-submit
+mvn verify &&
+docker compose -f signal-demo/compose.yaml build &&
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 kafka oracle jobmanager taskmanager &&
+docker compose -f signal-demo/compose.yaml run --rm kafka-init &&
+docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
-`kafka-init` creates the application topics. `oracle-init` creates the demo schema and checks a SQL property graph query. With ANN enabled, it configures vector memory and installs the HNSW index. `flink-submit` starts the detector and feature-view jobs. The Docker file binds host ports to loopback. Keep the demo credentials and single-broker settings within this local environment. [Oracle vector memory configuration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html)
+`kafka-init` creates the application topics. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The Docker file binds host ports to loopback. Keep the demo credentials and single-broker settings within this local environment.
+
+The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
+
+### Recover from ORA-51950
+
+The earlier initializer attempted to enable Oracle's vector pool after startup and exited before creating the schema. With the updated Compose file and initializer, resume from the Oracle setup step. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics and volumes. [Oracle ORA-51950](https://docs.oracle.com/en/error-help/db/ora-51950/)
+
+```bash
+docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
+```
+
+### Enable an HNSW index
+
+The optional HNSW path uses an Oracle vector pool configured at startup. Run `prepare-vector` to configure the demo instance if its pool is disabled. Restart Oracle if the command reports that it saved the setting, then wait for Oracle to become healthy before installing the index. [Oracle vector memory configuration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html)
+
+```bash
+docker compose -f signal-demo/compose.yaml run --rm oracle-init prepare-vector
+# If the vector pool setting was saved, apply it on restart.
+docker compose -f signal-demo/compose.yaml restart oracle
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 oracle
+DEMO_ENABLE_HNSW_INDEX=true docker compose -f signal-demo/compose.yaml run --rm oracle-init
+```
 
 ## Run and present the scenario
 
@@ -27,7 +50,7 @@ docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 3. Open **Oracle graph** to inspect taint, landmarks, personalized PageRank, temporal community labels, and structural embeddings. **Oracle nearest-neighbor distance** checks for a distance returned by the vector query. The two hubs provide comparable structures for the search.
 4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Synthetic input transactions** panel shows the fixture that drove the results.
 
-With ANN enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the ANN distance, and five pipeline checks. With ANN disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
+With nearest-neighbor search enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the nearest-neighbor distance, and five pipeline checks. With the distance check disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
 
 Use the CLI for a terminal demo. It prints each check and sample signals and exits unsuccessfully if a check is missing. Run the CLI or dashboard one at a time against the same broker.
 
@@ -45,14 +68,15 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 
 | Setting | Default or use |
 | --- | --- |
-| `DEMO_ENABLE_ANN` | `true`. For an embedding-only demo, set `false` consistently before Oracle initialization and service startup. |
+| `DEMO_ENABLE_ANN` | `true`. Enables the application's Oracle nearest-neighbor query and the matching demo check. Set `false` before starting the service and dashboard for an embedding-only demo. |
+| `DEMO_ENABLE_HNSW_INDEX` | `false`. Set `true` for `oracle-init` after enabling the vector pool to install an HNSW index. |
 | `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/free:latest`. Choose a published full 26ai tag to pin a specific build. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |
 | `DEMO_WAIT_SECONDS` | 180 seconds to collect evidence after publication. Increase it on a slow development machine. |
 
-If a check is missing, use the matching service logs. An empty Flink lane usually means the detector job is still starting or needs submission. Oracle graph results follow committed online signals and the graph worker’s settle delay. If only ANN is missing, inspect Oracle initialization and the HNSW index. A failed or partial run leaves its collected output visible for inspection.
+If a check is missing, use the matching service logs. An empty Flink lane usually means the detector job is still starting or needs submission. Oracle graph results follow committed online signals and the graph worker’s settle delay. If only the nearest-neighbor check is missing, inspect the graph worker logs for vector query failures. A failed or partial run leaves its collected output visible for inspection.
 
 ```bash
 docker compose -f signal-demo/compose.yaml ps
