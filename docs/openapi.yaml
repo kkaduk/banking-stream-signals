@@ -1,0 +1,164 @@
+openapi: 3.1.0
+info:
+  title: Banking Stream Signals query API
+  version: 1.0.0
+  description: Bounded read-only operations for investigators, evaluators and agent adapters.
+servers:
+  - url: /
+paths:
+  /api/v1/entities/{subjectId}/features:
+    get:
+      operationId: getEntityFeatures
+      description: Returns recent feature observations by detector for a typed subject.
+      parameters:
+        - $ref: '#/components/parameters/Subject'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/Signals'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/entities/{subjectId}/signals:
+    get:
+      operationId: listEntitySignals
+      parameters:
+        - $ref: '#/components/parameters/Subject'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          $ref: '#/components/responses/Signals'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/signals/{signalId}:
+    get:
+      operationId: getSignal
+      parameters:
+        - name: signalId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 256
+      responses:
+        '200':
+          description: The latest stored revision of the signal
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Signal'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '404':
+          description: Unknown signal
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/v1/entities/{subjectId}/neighborhood:
+    get:
+      operationId: getEntityNeighborhood
+      description: Returns retained active edge observations within a window of at most seven days.
+      parameters:
+        - $ref: '#/components/parameters/Subject'
+        - $ref: '#/components/parameters/Limit'
+        - name: from
+          in: query
+          description: Start in epoch milliseconds, inclusive. Defaults to 24 hours before asOf.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: asOf
+          in: query
+          description: End in epoch milliseconds. Defaults to the current time.
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Bounded neighboring edges
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [subjectId, from, asOf, limitReached, edges]
+                properties:
+                  subjectId: {type: string}
+                  from: {type: integer, format: int64}
+                  asOf: {type: integer, format: int64}
+                  limitReached: {type: boolean}
+                  edges:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/GraphEdge'
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  parameters:
+    Subject:
+      name: subjectId
+      in: path
+      required: true
+      example: 'ACCOUNT:example-a'
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 160
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 50
+  responses:
+    Signals:
+      description: Observed signals with evidence references and revision information
+      content:
+        application/json:
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/Signal'
+    Invalid:
+      description: Invalid token, window or result limit
+    Unavailable:
+      description: Oracle storage is temporarily unavailable
+  schemas:
+    Signal:
+      type: object
+      required: [signalId, algorithm, subjectId, eventTime, revision, active, features, evidence, truncated]
+      properties:
+        signalId: {type: string}
+        algorithm: {type: string}
+        subjectId: {type: string}
+        transactionId: {type: [string, 'null']}
+        eventTime: {type: integer, format: int64}
+        revision: {type: integer, format: int64}
+        active: {type: boolean}
+        features:
+          type: object
+          additionalProperties: {type: number}
+        scope: {type: [string, 'null']}
+        evidence:
+          type: array
+          items: {type: string}
+        truncated: {type: boolean}
+    GraphEdge:
+      type: object
+      required: [edgeId, transactionId, revision, eventTime, sourceId, targetId, relationship, active]
+      properties:
+        edgeId: {type: string}
+        transactionId: {type: string}
+        revision: {type: integer, format: int64}
+        eventTime: {type: integer, format: int64}
+        sourceId: {type: string}
+        targetId: {type: string}
+        relationship: {type: string}
+        active: {type: boolean}

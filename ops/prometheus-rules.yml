@@ -1,0 +1,22 @@
+groups:
+  - name: banking-stream-signals
+    rules:
+      - alert: SignalServiceUnavailable
+        expr: up{job="bankstream-service"} == 0
+        for: 2m
+        annotations:
+          summary: Prometheus cannot scrape the signal service
+      - alert: SignalProjectionRetries
+        expr: sum by (topic) (increase(bank_signals_projection_retries_total[5m])) > 5
+        for: 5m
+        annotations:
+          summary: Oracle projection has repeated retries for {{ $labels.topic }}
+      - alert: SignalProjectionRejectedRecords
+        expr: sum by (topic) (increase(bank_signals_projection_records_total{outcome="rejected"}[5m])) > 0
+        annotations:
+          summary: Projection rejected Kafka records in {{ $labels.topic }}
+      - alert: SlowSignalProjection
+        expr: histogram_quantile(0.99, sum by (topic, le) (rate(bank_signals_projection_seconds_bucket[5m]))) > 2
+        for: 5m
+        annotations:
+          summary: Oracle projection batch p99 exceeds two seconds in {{ $labels.topic }}

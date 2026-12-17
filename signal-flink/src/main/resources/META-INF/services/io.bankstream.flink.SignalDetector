@@ -1,0 +1,5 @@
+io.bankstream.flink.detector.AdjacencyDetector
+io.bankstream.flink.detector.BucketedUnionFindDetector
+io.bankstream.flink.detector.MotifDetector
+io.bankstream.flink.detector.StarCounterDetector
+io.bankstream.flink.detector.TemporalCepDetector
