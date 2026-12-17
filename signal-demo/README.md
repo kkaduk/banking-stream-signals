@@ -2,6 +2,15 @@
 
 Run the transaction pipeline on one development machine and inspect the evidence each detector produces. Run the guided scenario, generate custom traffic, or upload transaction data. The dashboard reads committed Kafka records and calls the Spring Boot API to verify Oracle.
 
+## User and detector documentation
+
+| Guide | What it covers |
+| --- | --- |
+| [Dashboard reference](docs/dashboard.md) | Every input control, preset, counter, tab, status, dialog, and sample table |
+| [Processing walkthrough](docs/pipeline.md) | Kafka publication, Flink lifecycle and event time, Oracle projection, feature assembly, and a worked guided run |
+| [Flink detector reference](docs/flink-detectors.md) | Online algorithms, triggers, windows, feature keys, evidence, and downstream use |
+| [Oracle detector reference](docs/oracle-detectors.md) | Graph sampling, every graph signal, scoring, vector search, outbox, and interpretation |
+
 ## Deploy with Docker Compose
 
 Use Java 17 or newer, Maven, and Docker with the Compose v2 plugin. Allow about 8 GB of container memory for the local stack and disk space for the Oracle image and persistent volumes. The stack uses Apache Kafka 3.9.1, Apache Flink 1.20.5, and the full Oracle AI Database 26ai Free image. The full image is used for SQL property graph and vector search. [Kafka Docker guide](https://kafka.apache.org/39/getting-started/docker/) · [Flink image tags](https://hub.docker.com/r/apache/flink/tags?name=1.20.5) · [Oracle AI Database Free](https://www.oracle.com/database/free/get-started/)
@@ -60,7 +69,7 @@ DEMO_ENABLE_HNSW_INDEX=true docker compose -f signal-demo/compose.yaml run --rm 
 1. Open the [demo dashboard](http://localhost:8082) and run the guided scenario. It publishes 25 synthetic lifecycle events and expects 24 canonical revisions after deduplication. In the **Flink** tab, open **Three-transfer cycle** to show the three transaction IDs and the timing and amount metrics.
 2. Select **Fan-in** and **Shared identifier** to show the hubs and the device shared by three payers. **Decline followed by a posted transfer** demonstrates event-time sequence matching. The **Two-hop neighborhood sketch** and **Time-bucketed Union-Find** show bounded graph evidence computed in Flink.
 3. Open **Oracle graph** to inspect taint, landmarks, personalized PageRank, temporal community labels, and structural embeddings. **Oracle nearest-neighbor distance** checks for a distance returned by the vector query. The two hubs provide comparable structures for the search.
-4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Synthetic input transactions** panel shows the fixture that drove the results.
+4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Input transaction sample** panel shows the fixture that drove the results.
 
 With nearest-neighbor search enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the nearest-neighbor distance, and five pipeline checks. With the distance check disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
 
