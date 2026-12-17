@@ -49,11 +49,11 @@ services:
       retries: 12
 
   oracle:
-    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}"
+    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/graph-quickstart:latest}"
     environment:
       ORACLE_PWD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
     ports:
-      - "127.0.0.1:${DEMO_ORACLE_PORT:-1521}:1521"
+      - "${DEMO_ORACLE_BIND_IP:-0.0.0.0}:${DEMO_ORACLE_PORT:-1521}:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
@@ -99,7 +99,7 @@ services:
         condition: service_healthy
 
   oracle-init:
-    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}"
+    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/graph-quickstart:latest}"
     profiles: [setup]
     entrypoint: ["bash", "/demo/init.sh"]
     environment:
