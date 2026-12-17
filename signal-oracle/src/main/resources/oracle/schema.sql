@@ -66,7 +66,9 @@ CREATE TABLE bs_signal_current (
 );
 
 CREATE INDEX bs_signal_subject_ix ON bs_signal_current (subject_id, event_time_ms DESC, signal_id);
-CREATE INDEX bs_signal_work_ix ON bs_signal_current (pending_algorithm, pending_updated_at);
+-- Completed revisions have a null pending algorithm and are omitted from this B-tree.
+-- Oracle wraps time-zone timestamp index keys in a function, which cannot reference a virtual column.
+CREATE INDEX bs_signal_pending_alg_ix ON bs_signal_current (pending_algorithm);
 
 CREATE TABLE bs_graph_outbox (
     seed_id VARCHAR2(256 CHAR) NOT NULL,

@@ -22,9 +22,9 @@ docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 
 The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
 
-### Recover from ORA-51950
+### Resume after an Oracle initialization error
 
-The earlier initializer attempted to enable Oracle's vector pool after startup and exited before creating the schema. With the updated Compose file and initializer, resume from the Oracle setup step. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics and volumes. [Oracle ORA-51950](https://docs.oracle.com/en/error-help/db/ora-51950/)
+Earlier setup could stop on `ORA-51950` while configuring vector memory or on `ORA-54034` while creating the work-queue index. Rerun the Oracle setup step with the updated files. The initializer preserves objects already created in the existing Oracle volume. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics. [Oracle ORA-51950](https://docs.oracle.com/en/error-help/db/ora-51950/) · [Oracle ORA-54034](https://docs.oracle.com/en/error-help/db/ora-54034/)
 
 ```bash
 docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
