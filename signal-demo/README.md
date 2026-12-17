@@ -24,7 +24,7 @@ The default setup skips HNSW index creation. Oracle returns exact nearest-neighb
 
 ### Resume after an Oracle initialization error
 
-Earlier setup could stop on `ORA-51950` while configuring vector memory or on `ORA-54034` while creating the work-queue index. Rerun the Oracle setup step with the updated files. The initializer preserves objects already created in the existing Oracle volume. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics. [Oracle ORA-51950](https://docs.oracle.com/en/error-help/db/ora-51950/) · [Oracle ORA-54034](https://docs.oracle.com/en/error-help/db/ora-54034/)
+If initialization stopped while configuring vector memory, creating the work-queue index, or creating `bs_graph_outbox`, rerun the Oracle setup step with the updated files. The initializer applies the `CREATE SEQUENCE` grant for the outbox identity column even when `signal_app` already exists. It preserves objects already created in the existing Oracle volume. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics. [Oracle identity columns](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/CREATE-TABLE.html)
 
 ```bash
 docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
