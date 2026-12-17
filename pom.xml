@@ -14,6 +14,7 @@
     <module>signal-flink</module>
     <module>signal-oracle</module>
     <module>signal-service</module>
+    <module>signal-demo</module>
   </modules>
 
   <properties>

@@ -1,0 +1,7 @@
+FROM apache/flink:1.20.5-scala_2.12-java17
+
+USER root
+RUN install -d -o flink -g flink /opt/flink/checkpoints
+COPY signal-flink/target/signal-flink-1.0.0-SNAPSHOT-job.jar /opt/bankstream/signal-flink-job.jar
+COPY signal-demo/docker/http-healthcheck.sh signal-demo/docker/submit-flink.sh /opt/bankstream/
+USER flink

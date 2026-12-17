@@ -1,5 +1,7 @@
 # Banking Stream Signals
 
+For a manual Docker deployment and a dashboard that runs synthetic transactions through the detectors, see the [demo module](signal-demo/README.md).
+
 The pipeline detects transaction-derived patterns and publishes evidence to Kafka for downstream evaluation. Java and Apache Flink handle the event-time processing. Oracle AI Database stores the latest transaction revisions, signal history, and property graph. A Spring Boot service maintains the Oracle projections, runs bounded graph analysis, and serves investigator and future agent queries.
 
 ## Architecture

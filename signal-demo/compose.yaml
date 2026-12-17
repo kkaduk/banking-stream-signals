@@ -1,0 +1,182 @@
+name: bankstream-demo
+
+x-flink: &flink
+  image: bankstream-demo-flink:local
+  build:
+    context: ..
+    dockerfile: signal-demo/docker/Dockerfile.flink
+  environment:
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      jobmanager.memory.process.size: 1024m
+      taskmanager.memory.process.size: 1728m
+      taskmanager.numberOfTaskSlots: 4
+      rest.bind-address: 0.0.0.0
+      rest.address: jobmanager
+  volumes:
+    - flink-checkpoints:/opt/flink/checkpoints
+
+services:
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,HOST://localhost:${DEMO_KAFKA_PORT:-9092}
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_MESSAGE_TIMESTAMP_TYPE: CreateTime
+      KAFKA_LOG_MESSAGE_TIMESTAMP_AFTER_MAX_MS: "86400000"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+    ports:
+      - "127.0.0.1:${DEMO_KAFKA_PORT:-9092}:29092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "kafka:9092", "--list"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  oracle:
+    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}"
+    environment:
+      ORACLE_PWD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
+    ports:
+      - "127.0.0.1:${DEMO_ORACLE_PORT:-1521}:1521"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
+      start_period: 90s
+      interval: 10s
+      timeout: 10s
+      retries: 24
+
+  jobmanager:
+    <<: *flink
+    command: ["jobmanager"]
+    ports:
+      - "127.0.0.1:${DEMO_FLINK_PORT:-8081}:8081"
+    healthcheck:
+      test: ["CMD", "bash", "/opt/bankstream/http-healthcheck.sh", "8081", "/overview"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  taskmanager:
+    <<: *flink
+    command: ["taskmanager"]
+    depends_on:
+      jobmanager:
+        condition: service_healthy
+
+  kafka-init:
+    image: apache/kafka:3.9.1
+    profiles: [setup]
+    entrypoint: ["bash", "/demo/create-topics.sh"]
+    environment:
+      KAFKA_BIN: /opt/kafka/bin
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_PARTITIONS: "1"
+      KAFKA_REPLICATION_FACTOR: "1"
+      KAFKA_MIN_INSYNC_REPLICAS: "1"
+    volumes:
+      - ../ops/create-topics.sh:/demo/create-topics.sh:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+
+  oracle-init:
+    image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/free:latest}"
+    profiles: [setup]
+    entrypoint: ["bash", "/demo/init.sh"]
+    environment:
+      DEMO_ORACLE_ADMIN_PASSWORD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
+      DEMO_ORACLE_APP_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
+      DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
+    volumes:
+      - ./docker/oracle/init.sh:/demo/init.sh:ro
+      - ../signal-oracle/src/main/resources/oracle:/demo/sql:ro
+    depends_on:
+      oracle:
+        condition: service_healthy
+
+  flink-submit:
+    <<: *flink
+    profiles: [setup]
+    entrypoint: ["bash", "/opt/bankstream/submit-flink.sh"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+      jobmanager:
+        condition: service_healthy
+      taskmanager:
+        condition: service_started
+
+  signal-service:
+    image: bankstream-demo-service:local
+    build:
+      context: ..
+      dockerfile: signal-demo/docker/Dockerfile.service
+    environment:
+      SIGNAL_SERVICE_ADDRESS: 0.0.0.0
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      ORACLE_JDBC_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
+      ORACLE_USER: signal_app
+      ORACLE_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
+      ORACLE_POOL_SIZE: "8"
+      GRAPH_WORKER_ENABLED: "true"
+      GRAPH_ANN_ENABLED: "${DEMO_ENABLE_ANN:-true}"
+      GRAPH_SETTLE_DELAY: 5s
+      GRAPH_POLL_DELAY: 1s
+    ports:
+      - "127.0.0.1:${DEMO_SERVICE_PORT:-8080}:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      oracle:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "/app/http-healthcheck.sh", "8080", "/actuator/health/readiness"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  demo:
+    image: bankstream-demo-ui:local
+    build:
+      context: ..
+      dockerfile: signal-demo/docker/Dockerfile.demo
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      SIGNAL_API_URL: http://signal-service:8080
+      DEMO_PORT: "8082"
+      DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
+      DEMO_WAIT_SECONDS: "${DEMO_WAIT_SECONDS:-180}"
+    ports:
+      - "127.0.0.1:${DEMO_PORT:-8082}:8082"
+    depends_on:
+      signal-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "/app/http-healthcheck.sh", "8082", "/"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+volumes:
+  kafka-data:
+  oracle-data:
+  flink-checkpoints:

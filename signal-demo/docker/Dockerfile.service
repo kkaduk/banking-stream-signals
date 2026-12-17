@@ -1,0 +1,8 @@
+FROM eclipse-temurin:17-jre
+
+WORKDIR /app
+COPY signal-service/target/signal-service-1.0.0-SNAPSHOT.jar /app/signal-service.jar
+COPY signal-service/target/lib/ /app/lib/
+COPY signal-demo/docker/http-healthcheck.sh /app/http-healthcheck.sh
+USER 10001:10001
+ENTRYPOINT ["java", "-jar", "/app/signal-service.jar"]

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Banking stream signals</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script src="/demo.js" defer></script>
+</head>
+<body>
+  <main>
+    <header class="masthead">
+      <div>
+        <h1>Banking stream signals</h1>
+        <p>Send a synthetic transaction scenario through Kafka, Flink, and Oracle. Inspect the evidence each detector publishes.</p>
+      </div>
+      <button id="run" class="primary" type="button">Run scenario <span aria-hidden="true">→</span></button>
+    </header>
+
+    <section class="summary" aria-label="Run progress">
+      <div class="status">
+        <strong id="status">Ready</strong>
+        <p id="status-detail" role="status">Loading demo status…</p>
+      </div>
+      <dl>
+        <div><dt>Published</dt><dd id="published">0</dd></div>
+        <div><dt>Canonical</dt><dd id="canonical">0</dd></div>
+        <div><dt>Checks passed</dt><dd id="count">0</dd></div>
+      </dl>
+    </section>
+
+    <section class="workspace" aria-label="Detector evidence">
+      <div class="catalog">
+        <div class="switcher" aria-label="Evidence category">
+          <button type="button" class="tab" data-stage="Flink" aria-pressed="true">Flink</button>
+          <button type="button" class="tab" data-stage="Oracle" aria-pressed="false">Oracle graph</button>
+          <button type="button" class="tab" data-stage="Pipeline" aria-pressed="false">Pipeline</button>
+        </div>
+        <ul id="checks" aria-label="Expected outputs"></ul>
+      </div>
+      <article class="detail">
+        <p class="stage" id="detail-stage">Flink</p>
+        <h2 id="detail-title">Detector evidence</h2>
+        <p id="detail-state">Run the scenario and select a detector to inspect its evidence.</p>
+        <div id="detail-metrics" class="metrics"></div>
+        <details id="payload-wrap" hidden>
+          <summary>Raw evidence</summary>
+          <pre id="payload"></pre>
+        </details>
+      </article>
+    </section>
+
+    <details class="transactions">
+      <summary>Synthetic input transactions <span id="transaction-count"></span></summary>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Transaction</th><th>Rev</th><th>From</th><th>To</th><th>Amount</th><th>Status</th><th>Event time</th></tr></thead>
+          <tbody id="transactions"></tbody>
+        </table>
+      </div>
+    </details>
+    <footer><span id="run-id"></span><a id="flink-link" href="http://localhost:8081" target="_blank" rel="noopener">Flink jobs ↗</a><a id="metrics-link" href="http://localhost:8080/actuator/prometheus" target="_blank" rel="noopener">Service metrics ↗</a></footer>
+  </main>
+</body>
+</html>
