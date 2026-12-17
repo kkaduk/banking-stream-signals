@@ -6,6 +6,8 @@ The pipeline detects transaction-derived patterns and publishes evidence to Kafk
 
 ## Architecture
 
+The [backend architecture documentation](docs/architecture/README.md) follows Kruchten’s 4+1 model. It includes a type-by-type catalog for the four backend Java modules.
+
 ```mermaid
 flowchart LR
     raw["Kafka raw transactions"] --> hot["Flink lifecycle and detector fan-out"]
