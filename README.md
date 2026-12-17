@@ -6,6 +6,8 @@ The pipeline detects transaction-derived patterns and publishes evidence to Kafk
 
 ## Architecture
 
+The [business overview](docs/architecture/business-overview.md) explains how transaction monitoring teams use the findings and how to evaluate the system against business goals.
+
 The [backend architecture documentation](docs/architecture/README.md) follows Kruchten’s 4+1 model. It includes a type-by-type catalog for the four backend Java modules.
 
 ```mermaid

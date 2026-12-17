@@ -2,6 +2,8 @@
 
 Banking Stream Signals turns transaction lifecycle events into detector observations, graph findings, and per-entity feature vectors. It publishes these records through Kafka and exposes Oracle projections through a read-only API. Flink maintains the event-time detector state. A Spring Boot process independently projects Kafka records into Oracle and can run seed-driven graph analysis.
 
+For transaction monitoring teams and sponsors, the [business overview](business-overview.md) explains what the system delivers, how to interpret a finding, and how to verify business fit.
+
 The architecture uses Philippe Kruchten's **4+1 view model**. The four views describe responsibilities, runtime behavior, source organization, and deployment. The scenarios show how those views work together under normal processing and failure. This is a description of the current backend implementation. [Kruchten's 4+1 architecture paper](https://arxiv.org/abs/2006.04975)
 
 | View | Question it answers | Primary readers |
