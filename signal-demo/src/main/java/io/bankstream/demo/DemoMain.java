@@ -29,7 +29,7 @@ public final class DemoMain {
     private DemoMain() {
         annEnabled = Boolean.parseBoolean(env("DEMO_ENABLE_ANN", "true"));
         runner = new DemoRunner(env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
-                env("SIGNAL_API_URL", "http://localhost:8080"),
+                env("SIGNAL_API_URL", "http://localhost:8086"),
                 Duration.ofSeconds(boundedInt("DEMO_WAIT_SECONDS", 180, 10, 900)), annEnabled);
         latest = new AtomicReference<>(DemoEvidence.Snapshot.beforeRun(null, "READY",
                 "Run the synthetic transaction scenario to collect evidence.", annEnabled));
@@ -37,7 +37,8 @@ public final class DemoMain {
 
     public static void main(String[] args) throws IOException {
         if (args.length == 1 && args[0].equals("fixtures")) {
-            Scenario.create(runId(), Instant.now()).transactions().forEach(event -> System.out.println(Json.write(event)));
+            Scenario.create(runId(), Instant.now()).transactions()
+                    .forEach(event -> System.out.println(Json.write(event)));
             return;
         }
         DemoMain demo = new DemoMain();
@@ -53,7 +54,8 @@ public final class DemoMain {
         demo.runner.run(runId(), demo.latest::set);
         DemoEvidence.Snapshot result = demo.latest.get();
         System.out.println(result.state() + "  " + result.message());
-        System.out.printf("Run %s  Published %d  Canonical %d%n", result.runId(), result.published(), result.canonical());
+        System.out.printf("Run %s  Published %d  Canonical %d%n", result.runId(), result.published(),
+                result.canonical());
         result.checks().forEach(check -> {
             System.out.printf("%-8s %-8s %s%n", check.observed() ? "PASS" : "MISSING", check.stage(), check.label());
             if (result.signals().containsKey(check.id())) {

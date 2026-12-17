@@ -141,14 +141,14 @@ services:
       GRAPH_SETTLE_DELAY: 5s
       GRAPH_POLL_DELAY: 1s
     ports:
-      - "127.0.0.1:${DEMO_SERVICE_PORT:-8080}:8080"
+      - "127.0.0.1:${DEMO_SERVICE_PORT:-8086}:8086"
     depends_on:
       kafka:
         condition: service_healthy
       oracle:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "bash", "/app/http-healthcheck.sh", "8080", "/actuator/health/readiness"]
+      test: ["CMD", "bash", "/app/http-healthcheck.sh", "8086", "/actuator/health/readiness"]
       start_period: 10s
       interval: 5s
       timeout: 5s
@@ -161,7 +161,7 @@ services:
       dockerfile: signal-demo/docker/Dockerfile.demo
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      SIGNAL_API_URL: http://signal-service:8080
+      SIGNAL_API_URL: http://signal-service:8086
       DEMO_PORT: "8082"
       DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
       DEMO_WAIT_SECONDS: "${DEMO_WAIT_SECONDS:-180}"

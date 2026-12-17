@@ -192,7 +192,7 @@ byId("run").addEventListener("click", async () => {
 const linkHost = new URL(window.location.origin);
 linkHost.port = "8081";
 byId("flink-link").href = linkHost.toString();
-linkHost.port = "8080";
+linkHost.port = "8086";
 linkHost.pathname = "/actuator/prometheus";
 byId("metrics-link").href = linkHost.toString();
 refresh();

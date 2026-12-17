@@ -27,7 +27,7 @@ docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 3. Open **Oracle graph** to inspect taint, landmarks, personalized PageRank, temporal community labels, and structural embeddings. **Oracle nearest-neighbor distance** checks for a distance returned by the vector query. The two hubs provide comparable structures for the search.
 4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Synthetic input transactions** panel shows the fixture that drove the results.
 
-With ANN enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the ANN distance, and five pipeline checks. With ANN disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8080/actuator/prometheus) to inspect projection and graph processing.
+With ANN enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the ANN distance, and five pipeline checks. With ANN disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
 
 Use the CLI for a terminal demo. It prints each check and sample signals and exits unsuccessfully if a check is missing. Run the CLI or dashboard one at a time against the same broker.
 
@@ -48,7 +48,7 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | `DEMO_ENABLE_ANN` | `true`. For an embedding-only demo, set `false` consistently before Oracle initialization and service startup. |
 | `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/free:latest`. Choose a published full 26ai tag to pin a specific build. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
-| `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8080, and 8081. |
+| `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |
 | `DEMO_WAIT_SECONDS` | 180 seconds to collect evidence after publication. Increase it on a slow development machine. |
 
