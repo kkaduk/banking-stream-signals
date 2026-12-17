@@ -3,63 +3,182 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Banking stream signals</title>
+  <meta name="theme-color" content="#101935">
+  <title>Transaction Stream Lab</title>
   <link rel="stylesheet" href="/demo.css">
   <script src="/demo.js" defer></script>
 </head>
 <body>
-  <main>
-    <header class="masthead">
-      <div>
-        <h1>Banking stream signals</h1>
-        <p>Send a synthetic transaction scenario through Kafka, Flink, and Oracle. Inspect the evidence each detector publishes.</p>
+  <a class="skip-link" href="#workspace">Skip to the lab</a>
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <div class="brand"><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span> Banking stream signals</div>
+      <nav class="tool-links" aria-label="Service dashboards">
+        <a id="flink-link" href="http://localhost:8081" target="_blank" rel="noopener">Flink jobs <span aria-hidden="true">↗</span></a>
+        <a id="metrics-link" href="http://localhost:8086/actuator/prometheus" target="_blank" rel="noopener">Service metrics <span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="page-title">
+      <div class="hero-main">
+        <h1 id="page-title">Transaction Stream Lab</h1>
+        <p>Send sample payments through Kafka, Flink, and Oracle. Follow the evidence from the first event to the final graph signal.</p>
+        <div class="hero-actions">
+          <button id="run" class="primary scenario-button" type="button"><span aria-hidden="true">▶</span> Run guided scenario</button>
+          <button id="stop" class="primary stop-button" type="button" hidden>Stop run</button>
+        </div>
       </div>
-      <button id="run" class="primary" type="button">Run scenario <span aria-hidden="true">→</span></button>
-    </header>
+      <div class="hero-rail" aria-hidden="true">
+        <div class="hero-track"><span></span><span></span><span></span><span></span></div>
+        <div class="hero-track"><span></span><span></span><span></span></div>
+        <div class="hero-track"><span></span><span></span></div>
+        <div class="hero-track"><span></span><span></span><span></span></div>
+      </div>
+    </section>
 
-    <section class="summary" aria-label="Run progress">
-      <div class="status">
-        <strong id="status">Ready</strong>
-        <p id="status-detail" role="status">Loading demo status…</p>
-      </div>
-      <dl>
-        <div><dt>Published</dt><dd id="published">0</dd></div>
-        <div><dt>Canonical</dt><dd id="canonical">0</dd></div>
-        <div><dt>Checks passed</dt><dd id="count">0</dd></div>
+    <section class="telemetry" aria-label="Current run metrics">
+      <div class="run-state"><span class="status-pulse" aria-hidden="true"></span><div><strong id="status">Ready</strong><p id="status-detail" role="status">Connecting to the lab…</p></div></div>
+      <dl class="run-counters">
+        <div class="stat stat-violet"><dt>Published</dt><dd id="published">0</dd></div>
+        <div class="stat stat-mint"><dt>Canonical</dt><dd id="canonical">0</dd></div>
+        <div class="stat stat-orange"><dt>Observations</dt><dd id="count">0</dd></div>
+        <div class="stat stat-sky"><dt title="Average Kafka acknowledgements per second during publication">Producer rate</dt><dd><span id="rate">0</span><small> tx/s</small></dd></div>
       </dl>
     </section>
 
-    <section class="workspace" aria-label="Detector evidence">
-      <div class="catalog">
-        <div class="switcher" aria-label="Evidence category">
-          <button type="button" class="tab" data-stage="Flink" aria-pressed="true">Flink</button>
-          <button type="button" class="tab" data-stage="Oracle" aria-pressed="false">Oracle graph</button>
-          <button type="button" class="tab" data-stage="Pipeline" aria-pressed="false">Pipeline</button>
+    <div class="lab-grid" id="workspace">
+      <aside class="input-panel" aria-labelledby="input-title">
+        <div class="panel-intro">
+          <span class="panel-icon generator-icon" aria-hidden="true">↯</span>
+          <div><h2 id="input-title">Transaction input</h2><p>Choose how to feed the stream.</p></div>
         </div>
-        <ul id="checks" aria-label="Expected outputs"></ul>
-      </div>
-      <article class="detail">
-        <p class="stage" id="detail-stage">Flink</p>
-        <h2 id="detail-title">Detector evidence</h2>
-        <p id="detail-state">Run the scenario and select a detector to inspect its evidence.</p>
-        <div id="detail-metrics" class="metrics"></div>
-        <details id="payload-wrap" hidden>
-          <summary>Raw evidence</summary>
-          <pre id="payload"></pre>
-        </details>
-      </article>
-    </section>
+        <div class="source-switcher" role="group" aria-label="Transaction input method">
+          <button type="button" class="source-tab" data-source="generator" aria-pressed="true">Generate</button>
+          <button type="button" class="source-tab" data-source="transaction" aria-pressed="false">Single JSON</button>
+          <button type="button" class="source-tab" data-source="jsonl" aria-pressed="false">JSON Lines</button>
+        </div>
+        <form class="input-form" id="source-generator">
+          <div class="presets" role="group" aria-label="Generator presets">
+            <button type="button" data-preset="baseline">Baseline</button>
+            <button type="button" data-preset="hot-keys">Hot keys</button>
+            <button type="button" data-preset="high-load">High load</button>
+          </div>
+          <div class="field-row">
+            <label>Transactions <input id="generator-count" type="number" value="1000" min="1" max="1000000" required inputmode="numeric"></label>
+            <label>Target tx/s <input id="generator-rate" type="number" value="1000" min="0" max="100000" required inputmode="numeric"></label>
+          </div>
+          <label>Distribution
+            <select id="generator-distribution">
+              <option value="UNIFORM">Uniform</option>
+              <option value="ZIPF">Zipf (long tail)</option>
+              <option value="HOTSPOT">Hotspot</option>
+              <option value="BURST">Burst</option>
+            </select>
+          </label>
+          <div class="field-row">
+            <label>Random seed <input id="generator-seed" type="number" value="42" step="1" inputmode="numeric"></label>
+            <label>Accounts <input id="generator-accounts" type="number" value="100" min="2" max="100000" inputmode="numeric" required></label>
+          </div>
+          <div class="field-row">
+            <label>Partition routing
+              <select id="generator-partition-mode">
+                <option value="KEYED">Transaction key</option>
+                <option value="EVEN">Even spread</option>
+                <option value="SKEWED">Skewed</option>
+                <option value="PINNED">Pinned</option>
+              </select>
+            </label>
+            <label>Partition number <input id="generator-partition" type="number" value="0" min="0" inputmode="numeric" disabled></label>
+          </div>
+          <p class="field-note">A fixed seed repeats the distribution. Set rate to 0 for maximum producer speed.</p>
+          <button class="primary action" id="generate" type="submit">Generate stream <span aria-hidden="true">→</span></button>
+        </form>
+        <form class="input-form" id="source-transaction" hidden>
+          <label>Choose a JSON file <input id="transaction-file" type="file" accept=".json,application/json"></label>
+          <label>Or paste one transaction
+            <textarea id="transaction-json" rows="8" autocapitalize="none" spellcheck="false" placeholder='{"transactionId":"tx-1","revision":1,…}'></textarea>
+          </label>
+          <button id="transaction-example" class="text-action" type="button">Load an example</button>
+          <label class="checkbox" title="Isolated replay rewrites identifiers and shifts event time for this run."><input id="transaction-replay" type="checkbox" checked> Isolate replay and shift event time</label>
+          <button class="primary action" id="send-transaction" type="submit">Send transaction <span aria-hidden="true">→</span></button>
+        </form>
+        <form class="input-form" id="source-jsonl" hidden>
+          <label>JSON Lines file <input id="jsonl-file" type="file" accept=".jsonl,.ndjson,.txt,application/x-ndjson" required></label>
+          <p class="field-note">Use one transaction object per line. Validation reports the line number when a record cannot be read.</p>
+          <label class="checkbox" title="Isolated replay rewrites identifiers and shifts event time for this run."><input id="jsonl-replay" type="checkbox" checked> Isolate replay and shift event time</label>
+          <button class="primary action" id="upload-jsonl" type="submit">Upload and run <span aria-hidden="true">→</span></button>
+        </form>
+        <p id="source-message" class="source-message" role="status" hidden></p>
+      </aside>
+
+      <section class="observation" aria-label="Observations">
+        <div class="tabbar" role="group" aria-label="Observation tabs">
+          <button type="button" class="tab" data-stage="Overview" aria-pressed="true">Overview</button>
+          <button type="button" class="tab" data-stage="Flink" aria-pressed="false">Flink</button>
+          <button type="button" class="tab" data-stage="Pipeline" aria-pressed="false">Pipeline</button>
+          <button type="button" class="tab" data-stage="Oracle" aria-pressed="false">Oracle graph</button>
+        </div>
+        <div id="panel-Overview" class="view-panel">
+          <div class="panel-heading"><div><h2>Follow the stream</h2><p>Compare what arrives in Kafka with what Flink processes and Oracle stores.</p></div></div>
+          <div class="step-grid" aria-label="Data flow">
+            <button type="button" class="step step-kafka" data-open-stage="Pipeline">
+              <span class="step-symbol" aria-hidden="true">≋</span><span><strong>Kafka input</strong><small id="stage-kafka">Ready for events</small></span><span class="step-arrow" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="step step-flink" data-open-stage="Flink">
+              <span class="step-symbol" aria-hidden="true">⚡</span><span><strong>Flink detection</strong><small id="stage-flink">Waiting for evidence</small></span><span class="step-arrow" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="step step-oracle" data-open-stage="Oracle">
+              <span class="step-symbol" aria-hidden="true">◇</span><span><strong>Oracle graph</strong><small id="stage-oracle">Waiting for graph work</small></span><span class="step-arrow" aria-hidden="true">↗</span>
+            </button>
+          </div>
+          <div class="subpane partition-pane">
+            <div class="subpane-head"><h3>Partition activity</h3><span><span id="partition-total">0</span> partitions</span></div>
+            <p>Compare where the producer sends records. Concentration on one partition can limit parallel processing.</p>
+            <div id="partition-activity" class="partition-activity"><p class="empty">Run a stream to see its partition activity.</p></div>
+          </div>
+          <div class="subpane"><div class="subpane-head"><h3>Observed signals</h3></div><div id="overview-signals" class="overview-signals"><p class="empty">Detector evidence appears here as it arrives.</p></div></div>
+          <div class="system-state" aria-label="Service status"><span id="system-flink">Flink status unavailable</span><span id="system-oracle">Oracle status unavailable</span></div>
+          <progress id="run-progress" max="100" value="0" aria-label="Run observation progress" hidden></progress>
+        </div>
+        <div id="panel-observations" class="view-panel" hidden>
+          <div class="panel-heading"><div><h2 id="stage-title">Flink observations</h2><p id="stage-description">Detector evidence appears after Flink observes a matching event-time pattern.</p></div></div>
+          <div class="tab-explanation" data-explanation="Flink"><strong>How to read this tab</strong><p>Online signals record a matched event-time pattern. A windowed detector can publish after the watermark passes the end of its window. Open a row to inspect the scope, input IDs, and resulting metrics.</p></div>
+          <div class="tab-explanation" data-explanation="Pipeline" hidden><strong>How to read this tab</strong><p>Published records show the producer input. Canonical revisions reflect validation and deduplication. Edge changes show graph updates, while feature vectors combine evidence for a subject.</p></div>
+          <div class="tab-explanation" data-explanation="Oracle" hidden><strong>How to read this tab</strong><p>Graph signals describe patterns in the neighborhood of a detector seed. Follow the scope and evidence IDs to interpret propagation, connectivity, or nearest-neighbor distance. A signal can arrive after the online finding that triggered it.</p></div>
+          <div id="stage-details" class="stage-details" aria-label="Stage counters"></div>
+          <div id="flink-jobs" class="stage-jobs" aria-label="Flink job operators" hidden></div>
+          <ul id="checks" aria-label="Observation evidence"></ul>
+        </div>
+      </section>
+    </div>
 
     <details class="transactions">
-      <summary>Synthetic input transactions <span id="transaction-count"></span></summary>
+      <summary>Input transaction sample <span id="transaction-count"></span></summary>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Transaction</th><th>Rev</th><th>From</th><th>To</th><th>Amount</th><th>Status</th><th>Event time</th></tr></thead>
+          <thead><tr><th scope="col">Transaction</th><th scope="col">Rev</th><th scope="col">From</th><th scope="col">To</th><th scope="col">Amount</th><th scope="col">Status</th><th scope="col">Event time</th></tr></thead>
           <tbody id="transactions"></tbody>
         </table>
       </div>
     </details>
-    <footer><span id="run-id"></span><a id="flink-link" href="http://localhost:8081" target="_blank" rel="noopener">Flink jobs ↗</a><a id="metrics-link" href="http://localhost:8086/actuator/prometheus" target="_blank" rel="noopener">Service metrics ↗</a></footer>
+    <footer><span id="run-id"></span></footer>
   </main>
+
+  <dialog id="evidence-dialog" aria-labelledby="detail-title">
+    <article class="detail">
+      <form method="dialog" class="dialog-actions"><button type="submit" class="close-dialog" aria-label="Close evidence">×</button></form>
+      <p class="stage" id="detail-stage">Flink</p>
+      <h2 id="detail-title">Detector evidence</h2>
+      <p id="detail-state">Waiting for a record from this run.</p>
+      <p class="detail-explanation" id="detail-explanation" hidden></p>
+      <div id="detail-metrics" class="metrics"></div>
+      <div id="detail-rows" class="detail-rows table-wrap" hidden></div>
+      <details id="payload-wrap" hidden>
+        <summary>Raw evidence</summary>
+        <pre id="payload"></pre>
+      </details>
+    </article>
+  </dialog>
 </body>
 </html>

@@ -5,12 +5,12 @@ x-flink: &flink
   build:
     context: ..
     dockerfile: signal-demo/docker/Dockerfile.flink
-  environment:
+  environment: &flink-environment
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       jobmanager.memory.process.size: 1024m
-      taskmanager.memory.process.size: 1728m
-      taskmanager.numberOfTaskSlots: 4
+      taskmanager.memory.process.size: ${DEMO_FLINK_TM_MEMORY:-1728m}
+      taskmanager.numberOfTaskSlots: ${DEMO_FLINK_SLOTS:-4}
       rest.bind-address: 0.0.0.0
       rest.address: jobmanager
   volumes:
@@ -84,14 +84,15 @@ services:
   kafka-init:
     image: apache/kafka:3.9.1
     profiles: [setup]
-    entrypoint: ["bash", "/demo/create-topics.sh"]
+    entrypoint: ["bash", "/demo/init-kafka.sh"]
     environment:
       KAFKA_BIN: /opt/kafka/bin
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_PARTITIONS: "1"
+      KAFKA_PARTITIONS: "${DEMO_KAFKA_PARTITIONS:-6}"
       KAFKA_REPLICATION_FACTOR: "1"
       KAFKA_MIN_INSYNC_REPLICAS: "1"
     volumes:
+      - ./docker/init-kafka.sh:/demo/init-kafka.sh:ro
       - ../ops/create-topics.sh:/demo/create-topics.sh:ro
     depends_on:
       kafka:
@@ -116,6 +117,9 @@ services:
     <<: *flink
     profiles: [setup]
     entrypoint: ["bash", "/opt/bankstream/submit-flink.sh"]
+    environment:
+      <<: *flink-environment
+      DEMO_FLINK_PARALLELISM: "${DEMO_FLINK_PARALLELISM:-2}"
     depends_on:
       kafka:
         condition: service_healthy
@@ -136,7 +140,9 @@ services:
       ORACLE_JDBC_URL: jdbc:oracle:thin:@//oracle:1521/FREEPDB1
       ORACLE_USER: signal_app
       ORACLE_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
-      ORACLE_POOL_SIZE: "8"
+      ORACLE_POOL_SIZE: "${DEMO_ORACLE_POOL_SIZE:-8}"
+      KAFKA_PROJECTION_WORKERS: "${DEMO_PROJECTION_WORKERS:-1}"
+      KAFKA_PROJECTION_BATCH_SIZE: "${DEMO_PROJECTION_BATCH_SIZE:-100}"
       GRAPH_WORKER_ENABLED: "true"
       GRAPH_ANN_ENABLED: "${DEMO_ENABLE_ANN:-true}"
       GRAPH_SETTLE_DELAY: 5s
@@ -163,6 +169,7 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
       SIGNAL_API_URL: http://signal-service:8086
+      FLINK_REST_URL: http://jobmanager:8081
       DEMO_PORT: "8082"
       DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
       DEMO_WAIT_SECONDS: "${DEMO_WAIT_SECONDS:-180}"

@@ -13,78 +13,209 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 final class DemoEvidence {
     private static final String TWO_HOP = "TWO_HOP_SKETCH";
     private static final String ANN = "ORACLE_ANN";
     private static final String ANN_DISTANCE = "nearestOtherSubjectCosineDistance";
+    private static final int SAMPLE_LIMIT = 40;
+    private static final String GUIDED_MODE = "GUIDED";
 
+    private final String runId;
+    private final String namespacePrefix;
+    private final String clockPrefix;
+    private final boolean namespaced;
     private final Scenario scenario;
     private final boolean annEnabled;
-    private final Set<String> expectedCanonical;
+    private final Set<String> expectedCanonical = new HashSet<>();
     private final Set<String> canonical = new HashSet<>();
+    private final Set<String> inputIds = new HashSet<>();
+    private final List<TransactionEvent> transactions = new ArrayList<>();
+    private final Map<String, Long> outputs = new LinkedHashMap<>();
+    private final Map<String, Long> algorithms = new LinkedHashMap<>();
     private final Map<String, Signal> signals = new LinkedHashMap<>();
     private final Map<String, GraphEdge> changes = new LinkedHashMap<>();
     private final Set<String> activeEdges = new HashSet<>();
-    private final Set<String> duplicateCanonical = new HashSet<>();
+    private final Set<String> clockIds = new HashSet<>();
+    private final List<RejectedRecord> rejections = new ArrayList<>();
+    private boolean duplicateCanonical;
+    private int canonicalCount;
+    private long firstEventTime;
+    private long lastEventTime;
+    private String graphSubject;
+    private Signal firstGraphSignal;
     private FeatureVector vector;
+    private boolean combinedVector;
     private List<GraphEdge> oracleEdges = List.of();
     private Signal oracleSignal;
 
     DemoEvidence(Scenario scenario, boolean annEnabled) {
-        this.scenario = scenario;
-        this.annEnabled = annEnabled;
-        expectedCanonical = new HashSet<>();
+        this(scenario.runId(), true, annEnabled, scenario);
+        graphSubject = scenario.subjects().get("hub-a");
         for (TransactionEvent event : scenario.transactions()) {
             expectedCanonical.add(lifecycleIdentity(event));
+            captureInput(event);
+        }
+    }
+
+    DemoEvidence(String runId, boolean namespaced, boolean annEnabled) {
+        this(runId, namespaced, annEnabled, null);
+    }
+
+    private DemoEvidence(String runId, boolean namespaced, boolean annEnabled, Scenario scenario) {
+        this.runId = runId;
+        this.namespacePrefix = runId + "~";
+        this.clockPrefix = "clock-" + namespacePrefix;
+        this.namespaced = namespaced;
+        this.scenario = scenario;
+        this.annEnabled = annEnabled;
+    }
+
+    void registerInput(TransactionEvent event) {
+        if (scenario == null) {
+            captureInput(event);
+        }
+    }
+
+    private void captureInput(TransactionEvent event) {
+        if (transactions.size() < SAMPLE_LIMIT) {
+            transactions.add(event);
+        }
+        if (!namespaced) {
+            inputIds.add(event.transactionId());
+        }
+        firstEventTime = firstEventTime == 0 ? event.eventTime() : Math.min(firstEventTime, event.eventTime());
+        lastEventTime = Math.max(lastEventTime, event.eventTime());
+        if (graphSubject == null && event.status().equals("POSTED")) {
+            graphSubject = "ACCOUNT:" + event.senderId();
         }
     }
 
     void accept(String topic, String payload) {
+        accept(topic, payload, ignored -> false);
+    }
+
+    void accept(String topic, String payload, Predicate<String> belongsToRawPosition) {
         switch (topic) {
-            case Topics.TRANSACTIONS -> {
-                TransactionEvent transaction = Json.read(payload, TransactionEvent.class);
-                String key = lifecycleIdentity(transaction);
-                if (expectedCanonical.contains(key) && !canonical.add(key)) {
-                    duplicateCanonical.add(key);
-                }
-            }
-            case Topics.EDGES -> {
-                GraphEdge edge = Json.read(payload, GraphEdge.class);
-                if (scenario.matches(edge.sourceId())) {
-                    if (edge.active()) {
-                        activeEdges.add(edge.edgeId());
-                    } else if (activeEdges.contains(edge.edgeId())) {
-                        changes.put(edge.edgeId(), edge);
+            case Topics.TRANSACTIONS -> acceptTransaction(Json.read(payload, TransactionEvent.class));
+            case Topics.EDGES -> acceptEdge(Json.read(payload, GraphEdge.class));
+            case Topics.SIGNALS, Topics.GRAPH_SIGNALS -> acceptSignal(topic, Json.read(payload, Signal.class));
+            case Topics.FEATURES -> acceptVector(Json.read(payload, FeatureVector.class));
+            case Topics.REJECTED -> {
+                RejectedRecord rejected = Json.read(payload, RejectedRecord.class);
+                if (belongsToRawPosition.test(rejected.position())) {
+                    countOutput(topic);
+                    if (rejections.size() < SAMPLE_LIMIT) {
+                        rejections.add(rejected);
                     }
-                }
-            }
-            case Topics.SIGNALS, Topics.GRAPH_SIGNALS -> {
-                Signal signal = Json.read(payload, Signal.class);
-                boolean expectedTopic = topic.equals(Topics.SIGNALS)
-                        ? isOnline(signal.algorithm()) : isGraph(signal.algorithm());
-                if (expectedTopic && signal.active() && scenario.matches(signal.subjectId())) {
-                    if ("NEIGHBORHOOD_SKETCH".equals(signal.algorithm()) && signal.scope() != null
-                            && signal.scope().startsWith("TWO_HOP_RELAY:")) {
-                        signals.putIfAbsent(TWO_HOP, signal);
-                    } else {
-                        signals.putIfAbsent(signal.algorithm(), signal);
-                    }
-                    if ("GRAPH_EMBEDDING".equals(signal.algorithm()) && signal.features().containsKey(ANN_DISTANCE)) {
-                        signals.putIfAbsent(ANN, signal);
-                    }
-                }
-            }
-            case Topics.FEATURES -> {
-                FeatureVector candidate = Json.read(payload, FeatureVector.class);
-                if (vector == null && scenario.matches(candidate.subjectId())
-                        && candidate.signals().values().stream().anyMatch(s -> isOnline(s.algorithm()))
-                        && candidate.signals().values().stream().anyMatch(s -> isGraph(s.algorithm()))) {
-                    vector = candidate;
                 }
             }
             default -> throw new IllegalArgumentException("Unexpected demo observation topic");
         }
+    }
+
+    private void acceptTransaction(TransactionEvent transaction) {
+        if (transaction.transactionId().startsWith(clockPrefix)) {
+            clockIds.add(transaction.transactionId());
+            return;
+        }
+        if (!belongsToTransaction(transaction.transactionId())) {
+            return;
+        }
+        if (scenario != null) {
+            String key = lifecycleIdentity(transaction);
+            if (!expectedCanonical.contains(key)) {
+                return;
+            }
+            if (!canonical.add(key)) {
+                duplicateCanonical = true;
+                countOutput(Topics.TRANSACTIONS);
+                return;
+            }
+        }
+        canonicalCount++;
+        countOutput(Topics.TRANSACTIONS);
+    }
+
+    private void acceptEdge(GraphEdge edge) {
+        if (!belongsToTransaction(edge.transactionId())) {
+            return;
+        }
+        countOutput(Topics.EDGES);
+        if (scenario == null) {
+            // Keep a small sample of revisions, including both active and deactivated edges.
+            if (changes.size() < SAMPLE_LIMIT) {
+                changes.putIfAbsent(edge.edgeId() + "/" + edge.revision(), edge);
+            }
+        } else if (edge.active()) {
+            activeEdges.add(edge.edgeId());
+        } else if (activeEdges.contains(edge.edgeId())) {
+            changes.put(edge.edgeId(), edge);
+        }
+    }
+
+    private void acceptSignal(String topic, Signal signal) {
+        if (!belongsToSignal(signal)) {
+            return;
+        }
+        countOutput(topic);
+        String algorithm = signal.algorithm();
+        algorithms.merge(algorithm, 1L, Long::sum);
+        boolean expectedTopic = topic.equals(Topics.SIGNALS) ? isOnline(algorithm) : isGraph(algorithm);
+        if (!expectedTopic || !signal.active()) {
+            return;
+        }
+        if (firstGraphSignal == null && topic.equals(Topics.GRAPH_SIGNALS)) {
+            firstGraphSignal = signal;
+        }
+        if ("NEIGHBORHOOD_SKETCH".equals(algorithm) && signal.scope() != null
+                && signal.scope().startsWith("TWO_HOP_RELAY:")) {
+            signals.putIfAbsent(TWO_HOP, signal);
+        } else {
+            signals.putIfAbsent(algorithm, signal);
+        }
+        if ("GRAPH_EMBEDDING".equals(algorithm) && signal.features().containsKey(ANN_DISTANCE)) {
+            signals.putIfAbsent(ANN, signal);
+        }
+    }
+
+    private void acceptVector(FeatureVector candidate) {
+        if (!belongsToSubject(candidate.subjectId())
+                && candidate.signals().values().stream().noneMatch(this::belongsToSignal)) {
+            return;
+        }
+        countOutput(Topics.FEATURES);
+        if (combinedVector) {
+            return;
+        }
+        boolean combined = candidate.signals().values().stream().anyMatch(s -> isOnline(s.algorithm()))
+                && candidate.signals().values().stream().anyMatch(s -> isGraph(s.algorithm()));
+        if (combined || (scenario == null && vector == null)) {
+            vector = candidate;
+            combinedVector = combined;
+        }
+    }
+
+    private boolean belongsToTransaction(String id) {
+        return id != null && (namespaced ? id.startsWith(namespacePrefix) : inputIds.contains(id));
+    }
+
+    private boolean belongsToSignal(Signal signal) {
+        return belongsToSubject(signal.subjectId()) || belongsToTransaction(signal.transactionId())
+                || signal.evidence().stream().anyMatch(this::belongsToTransaction);
+    }
+
+    private boolean belongsToSubject(String subject) {
+        if (!namespaced || subject == null) {
+            return false;
+        }
+        int separator = subject.indexOf(':');
+        return separator >= 0 && subject.startsWith(namespacePrefix, separator + 1);
+    }
+
+    private void countOutput(String topic) {
+        outputs.merge(topic, 1L, Long::sum);
     }
 
     private static String lifecycleIdentity(TransactionEvent event) {
@@ -92,7 +223,7 @@ final class DemoEvidence {
     }
 
     Signal publishedGraphSignal() {
-        return signals.get("GRAPH_TAINT");
+        return scenario == null ? firstGraphSignal : signals.get("GRAPH_TAINT");
     }
 
     void storedNeighborhood(List<GraphEdge> edges) {
@@ -104,7 +235,7 @@ final class DemoEvidence {
     }
 
     boolean needsOracleGraph() {
-        return oracleEdges.isEmpty();
+        return graphSubject != null && oracleEdges.isEmpty();
     }
 
     boolean needsOracleSignal() {
@@ -112,16 +243,18 @@ final class DemoEvidence {
     }
 
     List<Check> checks() {
-        return expected(annEnabled).stream()
+        return expected(annEnabled, scenario == null).stream()
                 .map(check -> new Check(check.id(), check.stage(), check.label(), observed(check.id())))
                 .toList();
     }
 
     private boolean observed(String id) {
         return switch (id) {
-            case "CANONICAL" -> duplicateCanonical.isEmpty() && canonical.size() == expectedCanonical.size();
-            case "EDGE_CDC" -> changes.values().stream().anyMatch(edge -> edge.relationship().equals("TRANSFER"))
-                    && changes.values().stream().anyMatch(edge -> edge.relationship().equals("SHARED_DEVICE"));
+            case "CANONICAL" -> scenario == null ? canonicalCount > 0
+                    : !duplicateCanonical && canonical.size() == expectedCanonical.size();
+            case "EDGE_CDC" -> scenario == null ? !changes.isEmpty()
+                    : changes.values().stream().anyMatch(edge -> edge.relationship().equals("TRANSFER"))
+                            && changes.values().stream().anyMatch(edge -> edge.relationship().equals("SHARED_DEVICE"));
             case "ORACLE_GRAPH" -> !oracleEdges.isEmpty();
             case "ORACLE_SIGNAL" -> oracleSignal != null;
             case "FEATURE_VECTOR" -> vector != null;
@@ -130,13 +263,18 @@ final class DemoEvidence {
     }
 
     static List<Check> expected(boolean annEnabled) {
+        return expected(annEnabled, false);
+    }
+
+    private static List<Check> expected(boolean annEnabled, boolean customStream) {
         List<Check> checks = new ArrayList<>();
         checks.add(new Check("CANONICAL", "Pipeline", "Lifecycle and deduplication", false));
         for (String id : Scenario.ONLINE_ALGORITHMS) {
             checks.add(new Check(id, "Flink", label(id), false));
         }
         checks.add(new Check(TWO_HOP, "Flink", "Two-hop neighborhood sketch", false));
-        checks.add(new Check("EDGE_CDC", "Pipeline", "Transfer and device edge deactivations", false));
+        checks.add(new Check("EDGE_CDC", "Pipeline",
+                customStream ? "Graph edge projection" : "Transfer and device edge deactivations", false));
         for (String id : Scenario.GRAPH_ALGORITHMS) {
             checks.add(new Check(id, "Oracle", label(id), false));
         }
@@ -145,7 +283,8 @@ final class DemoEvidence {
         }
         checks.add(new Check("ORACLE_GRAPH", "Pipeline", "Oracle property graph query", false));
         checks.add(new Check("ORACLE_SIGNAL", "Pipeline", "Oracle signal lookup", false));
-        checks.add(new Check("FEATURE_VECTOR", "Pipeline", "Combined online and graph vector", false));
+        checks.add(new Check("FEATURE_VECTOR", "Pipeline",
+                customStream ? "Materialized feature vector" : "Combined online and graph vector", false));
         return List.copyOf(checks);
     }
 
@@ -182,21 +321,88 @@ final class DemoEvidence {
     }
 
     Snapshot snapshot(String state, String message, int published) {
-        return new Snapshot(scenario.runId(), state, message, published, canonical.size(),
-                scenario.asOf(), scenario.subjects(), scenario.transactions(), checks(),
+        String mode = scenario == null ? "CUSTOM" : GUIDED_MODE;
+        return snapshot(state, message, published, RunMetrics.empty(mode));
+    }
+
+    Snapshot snapshot(String state, String message, int published, RunMetrics run) {
+        RunMetrics metrics = new RunMetrics(run.mode(), run.planned(), run.startedAt(), run.publishedBytes(),
+                run.expectedClocks(), run.partitions(), outputs, algorithms, observedClocks(),
+                run.publishElapsedMillis());
+        Map<String, String> subjects = scenario == null
+                ? (graphSubject == null ? Map.of() : Map.of("graph", graphSubject)) : scenario.subjects();
+        return new Snapshot(runId, state, message, published, canonicalCount,
+                lastEventTime, subjects, List.copyOf(transactions), checks(),
                 Collections.unmodifiableMap(new LinkedHashMap<>(signals)), List.copyOf(changes.values()),
-                oracleEdges, oracleSignal, vector);
+                oracleEdges, oracleSignal, vector, metrics, List.copyOf(rejections));
+    }
+
+    int observedClocks() {
+        return clockIds.size();
+    }
+
+    long observations() {
+        return outputs.values().stream().mapToLong(Long::longValue).sum();
+    }
+
+    long firstEventTime() {
+        return firstEventTime;
+    }
+
+    long lastEventTime() {
+        return lastEventTime;
+    }
+
+    String graphSubject() {
+        return graphSubject;
     }
 
     record Check(String id, String stage, String label, boolean observed) {}
 
+    record RejectedRecord(String position, String reason) {}
+
+    record RunMetrics(String mode, int planned, long startedAt, long publishedBytes, int expectedClocks,
+                      Map<Integer, Long> partitions, Map<String, Long> outputs, Map<String, Long> algorithms,
+                      int observedClocks, long publishElapsedMillis) {
+        RunMetrics(String mode, int planned, long startedAt, long publishedBytes, int expectedClocks,
+                   Map<Integer, Long> partitions, Map<String, Long> outputs, Map<String, Long> algorithms,
+                   int observedClocks) {
+            this(mode, planned, startedAt, publishedBytes, expectedClocks, partitions, outputs, algorithms,
+                    observedClocks, 0);
+        }
+
+        RunMetrics {
+            partitions = immutableSnapshot(partitions);
+            outputs = immutableSnapshot(outputs);
+            algorithms = immutableSnapshot(algorithms);
+        }
+
+        static RunMetrics empty(String mode) {
+            return new RunMetrics(mode, 0, 0, 0, 0, Map.of(), Map.of(), Map.of(), 0);
+        }
+
+        private static <K> Map<K, Long> immutableSnapshot(Map<K, Long> values) {
+            return Collections.unmodifiableMap(new LinkedHashMap<>(values));
+        }
+    }
+
     record Snapshot(String runId, String state, String message, int published, int canonical,
                     long asOf, Map<String, String> subjects, List<TransactionEvent> transactions,
                     List<Check> checks, Map<String, Signal> signals, List<GraphEdge> edgeChanges,
-                    List<GraphEdge> oracleEdges, Signal oracleSignal, FeatureVector vector) {
+                    List<GraphEdge> oracleEdges, Signal oracleSignal, FeatureVector vector, RunMetrics metrics,
+                    List<RejectedRecord> rejections) {
         static Snapshot beforeRun(String id, String state, String message, boolean annEnabled) {
-            return new Snapshot(id, state, message, 0, 0, 0, Map.of(), List.of(), expected(annEnabled),
-                    Map.of(), List.of(), List.of(), null, null);
+            return beforeRun(id, state, message, annEnabled, RunMetrics.empty(GUIDED_MODE));
+        }
+
+        static Snapshot beforeRun(String id, String state, String message, boolean annEnabled, String mode) {
+            return beforeRun(id, state, message, annEnabled, RunMetrics.empty(mode));
+        }
+
+        static Snapshot beforeRun(String id, String state, String message, boolean annEnabled, RunMetrics metrics) {
+            boolean customStream = !GUIDED_MODE.equalsIgnoreCase(metrics.mode());
+            return new Snapshot(id, state, message, 0, 0, 0, Map.of(), List.of(), expected(annEnabled, customStream),
+                    Map.of(), List.of(), List.of(), null, null, metrics, List.of());
         }
     }
 }

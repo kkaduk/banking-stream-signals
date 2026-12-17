@@ -9,14 +9,21 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 public final class DemoMain {
     private static final String RUN_PATH = "/api/demo/run";
+    private static final String GENERATE_PATH = "/api/demo/generate";
+    private static final String TRANSACTION_PATH = "/api/demo/transaction";
+    private static final String JSONL_PATH = "/api/demo/jsonl";
+    private static final String SYSTEM_PATH = "/api/demo/system";
+    private static final String FLINK_PATH = "/api/demo/flink";
     private static final Map<String, String> ASSETS = Map.of(
             "/", "text/html; charset=utf-8",
             "/demo.js", "text/javascript; charset=utf-8",
@@ -25,11 +32,13 @@ public final class DemoMain {
     private final boolean annEnabled;
     private final DemoRunner runner;
     private final AtomicReference<DemoEvidence.Snapshot> latest;
+    private final AtomicReference<AtomicBoolean> active = new AtomicReference<>();
+    private final String brokers = env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092");
+    private final String signalApi = env("SIGNAL_API_URL", "http://localhost:8086");
 
     private DemoMain() {
         annEnabled = Boolean.parseBoolean(env("DEMO_ENABLE_ANN", "true"));
-        runner = new DemoRunner(env("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092"),
-                env("SIGNAL_API_URL", "http://localhost:8086"),
+        runner = new DemoRunner(brokers, signalApi,
                 Duration.ofSeconds(boundedInt("DEMO_WAIT_SECONDS", 180, 10, 900)), annEnabled);
         latest = new AtomicReference<>(DemoEvidence.Snapshot.beforeRun(null, "READY",
                 "Run the synthetic transaction scenario to collect evidence.", annEnabled));
@@ -72,45 +81,142 @@ public final class DemoMain {
         String host = env("DEMO_HOST", "0.0.0.0");
         HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
         ExecutorService worker = Executors.newSingleThreadExecutor();
+        ExecutorService web = Executors.newFixedThreadPool(4);
+        DemoSystem system = new DemoSystem(brokers, env("FLINK_REST_URL", "http://localhost:8081"), signalApi);
+        server.setExecutor(web);
         server.createContext("/", exchange -> {
             try (exchange) {
                 String path = exchange.getRequestURI().getPath();
-                if (path.equals(RUN_PATH)) {
-                    handleRun(exchange, worker);
-                } else {
-                    serveAsset(exchange, path);
+                switch (path) {
+                    case RUN_PATH -> handleRun(exchange, worker);
+                    case GENERATE_PATH, TRANSACTION_PATH, JSONL_PATH -> startRun(exchange, worker, path);
+                    case SYSTEM_PATH -> {
+                        if ("GET".equals(exchange.getRequestMethod())) {
+                            json(exchange, 200, system.status());
+                        } else {
+                            methodNotAllowed(exchange, "GET");
+                        }
+                    }
+                    case FLINK_PATH -> handleFlink(exchange, system);
+                    default -> serveAsset(exchange, path);
                 }
             }
         });
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             server.stop(0);
             worker.shutdownNow();
+            web.shutdownNow();
+            system.close();
         }));
         server.start();
+        system.start();
         System.out.println("Banking stream signals demo listening on port " + port);
     }
 
     private void handleRun(HttpExchange exchange, ExecutorService worker) throws IOException {
         switch (exchange.getRequestMethod()) {
             case "GET" -> json(exchange, 200, latest.get());
-            case "POST" -> {
-                if (!"application/json".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("Content-Type"))) {
-                    json(exchange, 415, Map.of("error", "Expected application/json"));
-                    return;
+            case "POST" -> startRun(exchange, worker, RUN_PATH);
+            case "DELETE" -> {
+                AtomicBoolean stop = active.get();
+                if (stop != null) {
+                    stop.set(true);
                 }
-                String state = latest.get().state();
-                if (state.equals("STARTING") || state.equals("PUBLISHING") || state.equals("OBSERVING")) {
-                    json(exchange, 409, latest.get());
-                    return;
-                }
-                String id = runId();
-                DemoEvidence.Snapshot accepted = DemoEvidence.Snapshot.beforeRun(id, "STARTING",
-                        "Checking the demo Kafka topics", annEnabled);
-                latest.set(accepted);
-                worker.submit(() -> runner.run(id, latest::set));
-                json(exchange, 202, accepted);
+                json(exchange, 202, latest.get());
             }
-            default -> methodNotAllowed(exchange, "GET, POST");
+            default -> methodNotAllowed(exchange, "GET, POST, DELETE");
+        }
+    }
+
+    private void startRun(HttpExchange exchange, ExecutorService worker, String path) throws IOException {
+        if (!"POST".equals(exchange.getRequestMethod())) {
+            methodNotAllowed(exchange, "POST");
+            return;
+        }
+        String header = exchange.getRequestHeaders().getFirst("Content-Type");
+        String contentType = header == null ? "" : header.split(";", 2)[0].strip().toLowerCase(Locale.ROOT);
+        boolean lines = path.equals(JSONL_PATH);
+        boolean valid = lines ? contentType.equals("application/x-ndjson") || contentType.equals("application/jsonl")
+                : contentType.equals("application/json");
+        if (!valid) {
+            json(exchange, 415, Map.of("error", lines ? "Expected a JSON Lines file" : "Expected application/json"));
+            return;
+        }
+        AtomicBoolean stop = new AtomicBoolean();
+        if (!active.compareAndSet(null, stop)) {
+            json(exchange, 409, Map.of("error", "A stream is already running. Stop it or wait for its results."));
+            return;
+        }
+        boolean scheduled = false;
+        DemoRunner.Request request = null;
+        try {
+            request = switch (path) {
+                case RUN_PATH -> DemoRunner.Request.guided();
+                case GENERATE_PATH -> {
+                    byte[] data = exchange.getRequestBody().readNBytes(8193);
+                    if (data.length > 8192) {
+                        throw new IllegalArgumentException("Generator settings exceed 8 KiB.");
+                    }
+                    var options = Json.read(new String(data, StandardCharsets.UTF_8), StreamInput.Generator.class);
+                    yield new DemoRunner.Request("GENERATED", options, null, true);
+                }
+                default -> {
+                    boolean replay = !"replay=false".equals(exchange.getRequestURI().getRawQuery());
+                    yield new DemoRunner.Request(lines ? "JSONL" : "TRANSACTION", null,
+                            StreamInput.spool(exchange.getRequestBody(), lines), replay);
+                }
+            };
+            String id = runId();
+            DemoEvidence.Snapshot accepted = DemoEvidence.Snapshot.beforeRun(id, "STARTING",
+                    "Checking Kafka partitions and observation topics", annEnabled,
+                    new DemoEvidence.RunMetrics(request.mode(), request.planned(), System.currentTimeMillis(),
+                            0, 0, Map.of(), Map.of(), Map.of(), 0));
+            latest.set(accepted);
+            DemoRunner.Request submitted = request;
+            worker.submit(() -> {
+                try {
+                    runner.run(id, submitted, stop, latest::set);
+                } finally {
+                    active.compareAndSet(stop, null);
+                }
+            });
+            scheduled = true;
+            json(exchange, 202, accepted);
+        } catch (IllegalArgumentException invalid) {
+            json(exchange, 400, Map.of("error", invalid.getMessage()));
+        } catch (IOException unableToStage) {
+            if (scheduled) {
+                throw unableToStage;
+            }
+            json(exchange, 500, Map.of("error", "Could not read or stage the transaction input."));
+        } finally {
+            if (!scheduled) {
+                try {
+                    if (request != null) {
+                        request.close();
+                    }
+                } finally {
+                    active.compareAndSet(stop, null);
+                }
+            }
+        }
+    }
+
+    private static void handleFlink(HttpExchange exchange, DemoSystem system) throws IOException {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+            methodNotAllowed(exchange, "GET");
+            return;
+        }
+        String query = exchange.getRequestURI().getRawQuery();
+        try {
+            var detail = system.job(query != null && query.startsWith("job=") ? query.substring(4) : null);
+            if (detail.isPresent()) {
+                json(exchange, 200, detail.get());
+            } else {
+                json(exchange, 503, Map.of("error", "Flink operator details are unavailable."));
+            }
+        } catch (IllegalArgumentException invalid) {
+            json(exchange, 400, Map.of("error", invalid.getMessage()));
         }
     }
 

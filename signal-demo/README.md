@@ -1,6 +1,6 @@
 # Banking stream signals demo
 
-Run the transaction pipeline on one development machine and inspect the evidence each detector produces. The scenario sends 25 synthetic lifecycle events to Kafka. Flink should persist 24 canonical revisions after deduplication. The dashboard reads committed Kafka records and calls the Spring Boot API to verify Oracle. It marks missing outputs if the observation deadline expires.
+Run the transaction pipeline on one development machine and inspect the evidence each detector produces. Run the guided scenario, generate custom traffic, or upload transaction data. The dashboard reads committed Kafka records and calls the Spring Boot API to verify Oracle.
 
 ## Deploy with Docker Compose
 
@@ -18,9 +18,21 @@ docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
-`kafka-init` creates the application topics. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The Docker file binds host ports to loopback. Keep the demo credentials and single-broker settings within this local environment.
+`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The Compose file binds host ports to loopback. Keep the demo credentials and single-broker settings within this local environment.
 
 The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
+
+### Update the dashboard on a running stack
+
+If Kafka, Flink, Oracle and the Spring Boot service are already running, rebuild and restart only the dashboard. Its settings use the broker's existing raw partition count.
+
+```bash
+mvn verify &&
+docker compose -f signal-demo/compose.yaml build demo &&
+docker compose -f signal-demo/compose.yaml up -d --wait --no-deps demo
+```
+
+To try multiple partitions on an older stack, expand the raw topic using the commands under **Operate the local stack**.
 
 ### Resume after an Oracle initialization error
 
@@ -45,12 +57,39 @@ DEMO_ENABLE_HNSW_INDEX=true docker compose -f signal-demo/compose.yaml run --rm 
 
 ## Run and present the scenario
 
-1. Open the [demo dashboard](http://localhost:8082) and choose **Run scenario**. Watch the published and canonical counts. In the **Flink** tab, open **Three-transfer cycle** to show the three transaction IDs and the timing and amount metrics.
+1. Open the [demo dashboard](http://localhost:8082) and run the guided scenario. It publishes 25 synthetic lifecycle events and expects 24 canonical revisions after deduplication. In the **Flink** tab, open **Three-transfer cycle** to show the three transaction IDs and the timing and amount metrics.
 2. Select **Fan-in** and **Shared identifier** to show the hubs and the device shared by three payers. **Decline followed by a posted transfer** demonstrates event-time sequence matching. The **Two-hop neighborhood sketch** and **Time-bucketed Union-Find** show bounded graph evidence computed in Flink.
 3. Open **Oracle graph** to inspect taint, landmarks, personalized PageRank, temporal community labels, and structural embeddings. **Oracle nearest-neighbor distance** checks for a distance returned by the vector query. The two hubs provide comparable structures for the search.
 4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Synthetic input transactions** panel shows the fixture that drove the results.
 
 With nearest-neighbor search enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the nearest-neighbor distance, and five pipeline checks. With the distance check disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
+
+### Generate a workload
+
+Select the generator, set the event count, account population and seed, and choose a traffic distribution. Uniform spreads activity across accounts. Zipf traffic favors highly ranked recipients while keeping a long tail. Hotspot directs most payments to the first one percent of recipients, and burst traffic groups activity into a short event-time interval. Retry a run with the same seed and parameters to get the same generated relationships and amounts under a fresh run ID.
+
+Choose Kafka routing independently of the traffic distribution. Keyed routing hashes the transaction ID. Even routing spreads new transactions across the available partitions. Skewed routing sends about 85 percent to one partition. Pinned routing sends all records to a selected partition. The guided scenario sends its transactions to partition zero for a predictable walkthrough, with end-of-run markers advancing event-time progress across the source partitions.
+
+The generator accepts up to 1,000,000 transactions, 2 to 100,000 accounts, and a requested rate of up to 100,000 transactions per second. A rate of zero publishes without pacing. These are input limits. The achieved rate depends on your broker, host and pipeline. For a useful comparison, start with a small run, increase the volume, and compare the published partition counts and observed downstream counts. Keep an eye on checkpoint completion, backlog and database projection lag under heavy load.
+
+### Upload transaction data
+
+Paste one JSON transaction, select a single JSON file, or upload JSON Lines with one transaction object per line. File limits are 250,000 records and 64 MiB, with up to 64 KiB per transaction. The JSON uses the [TransactionEvent contract](../signal-contracts/src/main/java/io/bankstream/contracts/TransactionEvent.java). Each amount is an integer in the currency's minor unit and `eventTime` is an epoch millisecond timestamp. Higher revisions for the same `transactionId` replace earlier revisions.
+
+```json
+{"transactionId":"payment-001","revision":1,"eventTime":1767225600000,"senderId":"account-a","receiverId":"account-b","amountMinor":1895,"currency":"PLN","status":"POSTED"}
+```
+
+Isolated replay is enabled by default. It scopes imported identifiers to the run and translates event time while preserving the original time intervals, so you can run the same file twice against the same broker. To preserve original IDs and timestamps, turn off isolated replay. Original timestamps may be older than Flink's current watermark, and original identifiers can interact with prior state. The broker allows event times up to one day ahead of wall time, so long historical spans may need to be split across runs. Use an isolated demo stack for comparisons.
+
+### Read the observation tabs
+
+- **Overview** shows publication progress, workload settings and broker partition distribution. Compare the configured distribution with the records actually sent to each partition.
+- **Flink** shows detector evidence from the committed online signals stream. Open an observation to inspect its evidence and interpretation, or open a Flink job to see cumulative operator metrics. These job counters cover all runs on that deployment. Event-time windows emit after their watermark advances. [Flink monitoring API](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/rest_api/)
+- **Pipeline** shows how published inputs flow into canonical records, graph edges and combined features. Deduplication, deactivation records and one-to-many signal generation can make counts differ by stage.
+- **Oracle graph** shows warm results produced after the graph worker has sampled projected edges. Each result depends on a qualifying upstream seed and the configured graph limits.
+
+The guided scenario checks for a known set of outputs. Each custom run shows the evidence it actually produces. A custom distribution or file can legitimately produce few or no matches for a detector. The dashboard keeps bounded samples and counts. Use **Stop** to interrupt publishing or observation. Previously acknowledged transactions remain in Kafka.
 
 Use the CLI for a terminal demo. It prints each check and sample signals and exits unsuccessfully if a check is missing. Run the CLI or dashboard one at a time against the same broker.
 
@@ -75,6 +114,20 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |
 | `DEMO_WAIT_SECONDS` | 180 seconds to collect evidence after publication. Increase it on a slow development machine. |
+| `DEMO_KAFKA_PARTITIONS` | Six partitions for newly created demo topics and the target count for explicit raw topic expansion. |
+| `DEMO_FLINK_PARALLELISM` | Two slots per new job. Existing jobs keep their submitted parallelism. |
+| `DEMO_FLINK_SLOTS`, `DEMO_FLINK_TM_MEMORY` | Four task slots and 1728m per TaskManager. Allocate at least twice the configured job parallelism across TaskManagers so both demo jobs can run. Increase memory when allocating more slots. |
+| `DEMO_PROJECTION_WORKERS`, `DEMO_PROJECTION_BATCH_SIZE`, `DEMO_ORACLE_POOL_SIZE` | One worker per projection topic, 100 records per poll and eight database connections. These affect Oracle catch-up under load. |
+
+### Expand a running demo from one Kafka partition
+
+Finish current runs and pause any producers that write to the demo topic. Then explicitly expand the raw transaction topic on the existing Kafka volume. Kafka's default key-to-partition mapping can change for later records, and existing records stay on their original partitions. [Apache Kafka partition operations](https://github.com/apache/kafka/blob/trunk/docs/operations/basic-kafka-operations.md)
+
+```bash
+DEMO_KAFKA_PARTITIONS=6 docker compose -f signal-demo/compose.yaml run --rm kafka-init expand-raw
+```
+
+Wait for the running Flink source to discover the new partitions before starting a workload. Newly submitted demo jobs check every 10 seconds. Older running jobs can take up to five minutes. The command keeps result topic partition counts and existing Flink state. For a benchmark with more partitions in the downstream topics as well, start a fresh Compose project so `kafka-init` can create those topics with the requested count. [Flink partition discovery](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/datastream/kafka/)
 
 If a check is missing, use the matching service logs. An empty Flink lane usually means the detector job is still starting or needs submission. Oracle graph results follow committed online signals and the graph worker’s settle delay. If only the nearest-neighbor check is missing, inspect the graph worker logs for vector query failures. A failed or partial run leaves its collected output visible for inspection.
 

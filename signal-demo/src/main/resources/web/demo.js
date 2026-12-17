@@ -1,130 +1,391 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const running = new Set(["STARTING", "PUBLISHING", "OBSERVING"]);
+const tabs = [...document.querySelectorAll("[data-stage]")];
+const sourceTabs = [...document.querySelectorAll("[data-source]")];
+const dialog = byId("evidence-dialog");
+const activeStates = new Set(["STARTING", "PUBLISHING", "OBSERVING", "CANCELLING", "STOPPING"]);
 const stateLabels = {
-  READY: "Ready",
-  STARTING: "Connecting",
-  PUBLISHING: "Publishing",
-  OBSERVING: "Collecting evidence",
-  COMPLETE: "Demo passed",
-  INCOMPLETE: "Checks missing",
-  FAILED: "Run failed"
+  READY: "Ready", STARTING: "Connecting", PUBLISHING: "Publishing", OBSERVING: "Collecting evidence",
+  COMPLETE: "Run complete", INCOMPLETE: "Observation ended", FAILED: "Run failed",
+  CANCELLED: "Stopped", CANCELLING: "Stopping", STOPPING: "Stopping"
+};
+const topics = {
+  canonical: "transactions.canonical.v1", edges: "graph.edges.v1", online: "signals.online.v1",
+  graph: "signals.graph.v1", features: "signals.features.v1", rejected: "transactions.rejected.v1"
+};
+const presetValues = {
+  baseline: {count: 1000, rate: 1000, distribution: "UNIFORM", mode: "KEYED", accounts: 100},
+  "hot-keys": {count: 10000, rate: 3000, distribution: "HOTSPOT", mode: "SKEWED", accounts: 1000},
+  "high-load": {count: 100000, rate: 0, distribution: "ZIPF", mode: "EVEN", accounts: 2000}
+};
+const stageDescriptions = {
+  Flink: "Inspect the patterns and features emitted by the online detectors.",
+  Pipeline: "Trace records through publication, canonicalization, graph updates, and materialized features.",
+  Oracle: "Inspect the Oracle graph computations started by observed seed signals."
+};
+const explanations = {
+  RAW_INPUT: "Kafka acknowledgements count user transactions accepted by the broker. The partition counts show where those transactions were routed.",
+  REJECTIONS: "When a transaction is too late for online processing or malformed, the pipeline can publish a rejection with a reason and the Kafka source position.",
+  CANONICAL: "A canonical record is an accepted transaction revision. Identical retries may be removed, and invalid or late records can appear on the rejection topic.",
+  EDGE_CDC: "A graph edge records a transfer or a relationship such as a shared device. An inactive revision deactivates the earlier edge with the same ID.",
+  ORACLE_GRAPH: "Each edge in the sample was obtained from Oracle. This is the queried account neighborhood and can be limited by coverage and query bounds.",
+  ORACLE_SIGNAL: "The Oracle-backed API returned a signal also observed in Kafka. Compare its ID and revision to verify the persisted result.",
+  FEATURE_VECTOR: "The vector collects the latest available feature observations for a subject. Each entry keeps its detector identity and scope.",
+  VELOCITY: "Counts posted transactions and sums amounts in the configured time pane for a subject and currency. High velocity shows concentrated activity.",
+  FAN_IN: "Many distinct senders paid the same recipient within one window. Use the count to understand source diversity and open the evidence to inspect the senders.",
+  FAN_OUT: "A single account paid several distinct recipients in one window. Inspect the recipient count and its supporting activity.",
+  SHARED_IDENTIFIER: "Several subjects used the same identifier, such as a device. Shared infrastructure can also be legitimate.",
+  NEIGHBORHOOD_SKETCH: "Estimates distinct immediate neighbors with bounded memory. Treat the estimate as an approximate count.",
+  TWO_HOP_SKETCH: "Estimates counterparties reachable through two matching relay legs. Counts apply to the observed event-time pane.",
+  BOUNDED_ADJACENCY: "Shows local transfer-neighborhood activity, such as the number of retained neighbors. Sample and state limits can affect coverage.",
+  TIME_BUCKETED_UNION_FIND: "Tracks connected accounts within a time bucket. Read the scope to see which shard and window the component represents.",
+  TEMPORAL_CEP: "Matches a declined transfer followed by a posted transfer under the transaction-pattern rules. Check the evidence IDs and timing.",
+  RAPID_RELAY: "A middle account received and then passed on funds in a short interval. Timing and amount similarity describe the candidate pattern.",
+  CIRCULAR_TRANSFER_3: "Three matching transfer legs return to the first account. The evidence identifies the legs and their ordering.",
+  GRAPH_TAINT: "Estimates how strongly a seed's signal could propagate through observed links. Compare the score as a relative propagation strength.",
+  GRAPH_TAINT_TARGET: "A target received a propagation score from a seed over the retained graph. The score can decay along the route.",
+  GRAPH_LANDMARK_DISTANCE: "Measures how many links connect the seed to reachable targets in the sampled graph. Shorter paths indicate greater topological proximity.",
+  GRAPH_LANDMARK_TARGET: "Reports a target's distance from the seed in graph hops. A bounded neighborhood can omit additional paths.",
+  GRAPH_PERSONALIZED_PAGERANK: "Ranks the retained graph around the seed. Compare scores within the same result and inspect convergence metrics.",
+  GRAPH_PAGERANK_TARGET: "A target's local importance was estimated relative to the seed. A high score is relative to the retained sample.",
+  GRAPH_TEMPORAL_LABEL: "Groups nodes with similar weighted connectivity within the observed graph snapshot. Groups can shift as the stream changes.",
+  GRAPH_EMBEDDING: "A vector summarizes a subject's local graph structure. Compare the whole vector with another subject to assess structural similarity.",
+  ORACLE_ANN: "Cosine distance compares a subject's graph vector with a stored neighbor. A smaller distance means closer vector similarity. Oracle can use exact search without a vector index."
 };
 const labels = new Intl.NumberFormat(undefined, {maximumFractionDigits: 4});
 let view;
-let stage = "Flink";
+let system;
+let stage = "Overview";
 let selected;
+let requestPending = false;
+let requestVersion = 0;
 let checkKey;
-let inputKey;
 let detailKey;
-let posting = false;
+let inputKey;
+let jobKey;
+let selectedJob;
+let dialogOpener;
+let lastRate = {runId: null, at: 0, count: 0, value: 0, state: null};
 
 function setText(element, value) {
-  if (element.textContent !== value) element.textContent = value;
+  const text = String(value ?? "");
+  if (element.textContent !== text) element.textContent = text;
 }
 
-function metrics(values) {
-  return Object.entries(values).slice(0, 6).map(([field, value]) => {
+function showMessage(message, error = false) {
+  const output = byId("source-message");
+  output.hidden = !message;
+  output.dataset.state = error ? "error" : "success";
+  setText(output, message);
+}
+
+function format(value) {
+  return labels.format(value ?? 0);
+}
+
+function metricTiles(values) {
+  return Object.entries(values).slice(0, 10).map(([field, value]) => {
     const tile = document.createElement("div");
     tile.className = "metric";
-    const count = document.createElement("b");
-    count.textContent = typeof value === "number" ? labels.format(value) : value;
+    const number = document.createElement("b");
+    number.textContent = typeof value === "number" ? format(value) : value;
     const name = document.createElement("span");
     name.textContent = field.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ");
-    tile.append(count, name);
+    tile.append(number, name);
     return tile;
   });
 }
 
 function evidenceFor(id) {
-  if (view.signals[id]) {
-    const signal = view.signals[id];
+  const signal = view.signals?.[id];
+  if (signal) {
     const note = [signal.subjectId, signal.scope, signal.truncated ? "bounded evidence" : null].filter(Boolean).join(" · ");
     return {note, metrics: signal.features, payload: signal};
   }
   switch (id) {
+    case "RAW_INPUT":
+      return {note: "Producer delivery totals for this run.", metrics: {
+        acknowledged: view.published, bytes: view.metrics?.publishedBytes ?? 0
+      }, payload: {acknowledged: view.published, partitionCounts: view.metrics?.partitions ?? {}}};
+    case "REJECTIONS":
+      return {note: "A sample of records rejected during this run.", metrics: {rejected: outputs(topics.rejected)},
+        payload: view.rejections ?? []};
     case "CANONICAL":
-      return {note: "The duplicate source revision was removed from the canonical stream.", metrics: {
-        published: view.published, canonical: view.canonical
-      }, payload: {published: view.published, canonical: view.canonical}};
+      return {note: "Compare acknowledged input with accepted revisions attributed to this run.",
+        metrics: {published: view.published, canonical: view.canonical, rejected: outputs(topics.rejected)},
+        payload: {published: view.published, canonical: view.canonical, rejected: outputs(topics.rejected)}};
     case "EDGE_CDC":
-      return {note: "The reversal produced deactivation records on the graph edge topic.",
-        metrics: {deactivated_edges: view.edgeChanges.length}, payload: view.edgeChanges};
+      return {note: "A sampled set of edge revisions from the graph change stream.",
+        metrics: {observed_edges: outputs(topics.edges), sampled_edges: view.edgeChanges.length}, payload: view.edgeChanges};
     case "ORACLE_GRAPH":
-      return {note: "Oracle returned this neighborhood for " + view.subjects["hub-a"] + ".",
+      return {note: "Oracle returned this neighborhood sample.",
         metrics: {returned_edges: view.oracleEdges.length}, payload: view.oracleEdges};
     case "ORACLE_SIGNAL":
-      return {note: "Oracle's API returned the same graph signal that was observed in Kafka.",
-        metrics: view.oracleSignal.features, payload: view.oracleSignal};
+      return {note: "The Oracle-backed API returned this signal.",
+        metrics: view.oracleSignal?.features ?? {}, payload: view.oracleSignal};
     case "FEATURE_VECTOR":
-      return {note: "This Kafka feature vector contains both Flink and Oracle graph evidence.",
-        metrics: {scoped_features: Object.keys(view.vector.signals).length}, payload: view.vector};
+      return {note: "Kafka returned a materialized vector for " + view.vector?.subjectId + ".",
+        metrics: {scoped_features: Object.keys(view.vector?.signals ?? {}).length}, payload: view.vector};
     default:
       return null;
   }
 }
 
-function renderDetail(check) {
-  const evidence = check?.observed ? evidenceFor(check.id) : null;
+function observationChecks() {
+  return [...view.checks,
+    {id: "RAW_INPUT", stage: "Pipeline", label: "Kafka producer acknowledgements", observed: view.published > 0},
+    {id: "REJECTIONS", stage: "Pipeline", label: "Rejected or late records", observed: outputs(topics.rejected) > 0}];
+}
+
+function renderDetailTable(columns, rows) {
+  const container = byId("detail-rows");
+  container.hidden = !rows.length;
+  if (!rows.length) {
+    container.replaceChildren();
+    return;
+  }
+  const table = document.createElement("table");
+  const header = table.createTHead().insertRow();
+  for (const column of columns) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = column;
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const values of rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = typeof value === "number" ? format(value) : value ?? "—";
+  }
+  container.replaceChildren(table);
+}
+
+function renderDetail() {
+  if (selectedJob || !view) return;
+  const check = observationChecks().find(({id}) => id === selected);
+  if (!check) return;
+  const evidence = check.observed ? evidenceFor(check.id) : null;
   const key = JSON.stringify([view.runId, check, evidence]);
   if (key === detailKey) return;
   detailKey = key;
-  setText(byId("detail-stage"), stage === "Oracle" ? "Oracle graph" : stage);
-  setText(byId("detail-title"), check?.label ?? "Detector evidence");
-  setText(byId("detail-state"), evidence?.note ?? "Waiting for a record from this run.");
-  byId("detail-metrics").replaceChildren(...metrics(evidence?.metrics ?? {}));
-  byId("payload-wrap").hidden = !evidence;
-  setText(byId("payload"), evidence ? JSON.stringify(evidence.payload, null, 2) : "");
+  setText(byId("detail-stage"), check.stage === "Oracle" ? "Oracle graph" : check.stage);
+  setText(byId("detail-title"), check.label);
+  setText(byId("detail-state"), evidence?.note ?? (activeStates.has(view.state) ?
+    "Waiting for a record from this run." : "This observation has no matching evidence from the current run."));
+  const meaning = explanations[check.id];
+  setText(byId("detail-explanation"), meaning);
+  byId("detail-explanation").hidden = !meaning;
+  byId("detail-metrics").replaceChildren(...metricTiles(evidence?.metrics ?? {}));
+  if (check.id === "EDGE_CDC" || check.id === "ORACLE_GRAPH") {
+    renderDetailTable(["From", "To", "Relationship", "State"], (evidence?.payload ?? []).map((edge) =>
+      [edge.sourceId, edge.targetId, edge.relationship, edge.active ? "Active" : "Inactive"]));
+  } else if (check.id === "REJECTIONS") {
+    renderDetailTable(["Kafka source position", "Reason"], (view.rejections ?? []).map((entry) => [entry.position, entry.reason]));
+  } else {
+    renderDetailTable([], []);
+  }
+  byId("payload-wrap").hidden = evidence?.payload == null;
+  setText(byId("payload"), evidence?.payload == null ? "" : JSON.stringify(evidence.payload, null, 2));
 }
 
-function renderChecks() {
-  const checks = view.checks.filter((check) => check.stage === stage);
-  selected = checks.some(({id}) => id === selected) ? selected : checks[0]?.id;
-  const key = JSON.stringify([checks, selected]);
-  if (key !== checkKey) {
-    checkKey = key;
-    const focused = document.activeElement?.dataset.check;
-    const rows = checks.map((check) => {
-      const row = document.createElement("li");
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "check";
-      button.dataset.check = check.id;
-      if (check.id === selected) button.setAttribute("aria-current", "true");
+function openEvidence(id) {
+  if (!dialog.open) dialogOpener = {check: id};
+  if (selectedJob) detailKey = null;
+  selectedJob = null;
+  if (id !== selected) byId("payload-wrap").open = false;
+  selected = id;
+  renderDetail();
+  if (!dialog.open) dialog.showModal();
+}
+
+async function openJob(job) {
+  const selection = {};
+  if (!dialog.open) dialogOpener = {job: job.id};
+  selectedJob = selection;
+  byId("payload-wrap").hidden = true;
+  byId("payload-wrap").open = false;
+  byId("detail-metrics").replaceChildren();
+  renderDetailTable([], []);
+  setText(byId("detail-stage"), "Flink execution");
+  setText(byId("detail-title"), job.name);
+  setText(byId("detail-explanation"), "These counters are cumulative for the running Flink job. Compare reads, writes, and parallelism across operators. Backpressure time measures time an operator spent waiting for downstream capacity.");
+  byId("detail-explanation").hidden = false;
+  setText(byId("detail-state"), "Loading operator metrics…");
+  if (!dialog.open) dialog.showModal();
+  try {
+    const response = await fetch("/api/demo/flink?job=" + encodeURIComponent(job.id), {cache: "no-store"});
+    if (!response.ok) throw new Error("Flink operator metrics are unavailable");
+    const result = await response.json();
+    if (selectedJob !== selection) return;
+    const operators = result.operators ?? [];
+    setText(byId("detail-state"), result.state ?? job.state);
+    renderDetailTable(["Operator", "State", "Parallelism", "Read", "Written", "Backpressure ms"],
+      operators.map((operator) => [operator.name, operator.state, operator.parallelism, operator.readRecords,
+        operator.writeRecords, operator.backpressuredMillis]));
+    setText(byId("payload"), JSON.stringify(result, null, 2));
+    byId("payload-wrap").hidden = false;
+  } catch {
+    if (selectedJob === selection) setText(byId("detail-state"), "Flink operator metrics are unavailable. Open Flink jobs to check the cluster directly.");
+  }
+}
+
+function renderJobs() {
+  const jobs = (system?.flink?.jobs ?? []).filter(({id}) => typeof id === "string" && /^[0-9a-f]{32}$/i.test(id));
+  const container = byId("flink-jobs");
+  container.hidden = stage !== "Flink" || !jobs.length;
+  if (container.hidden) return;
+  const key = JSON.stringify(jobs);
+  if (key === jobKey) return;
+  jobKey = key;
+  const title = document.createElement("h3");
+  title.textContent = "Execution jobs";
+  const buttons = jobs.map((job) => {
+    const button = document.createElement("button");
+    button.className = "check";
+    button.type = "button";
+    button.dataset.job = job.id;
+    const name = document.createElement("span");
+    name.textContent = job.name;
+    const status = document.createElement("span");
+    status.className = "check-icon" + (job.state === "RUNNING" ? " pass" : "");
+    status.textContent = job.state;
+    button.append(name, status);
+    button.addEventListener("click", () => openJob(job));
+    return button;
+  });
+  container.replaceChildren(title, ...buttons);
+}
+
+function outputs(topic) {
+  return view?.metrics?.outputs?.[topic] ?? 0;
+}
+
+function checkStatus(check) {
+  if (check.observed) return "Observed";
+  if (view.state === "READY" || activeStates.has(view.state)) return "Pending";
+  return view.metrics?.mode === "GUIDED" && view.state === "INCOMPLETE" ? "Missing" : "No match";
+}
+
+function renderStage() {
+  const overview = stage === "Overview";
+  byId("panel-Overview").hidden = !overview;
+  byId("panel-observations").hidden = overview;
+  tabs.forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.stage === stage)));
+  renderJobs();
+  if (!view || overview) return;
+  setText(byId("stage-title"), stage === "Oracle" ? "Oracle graph observations" : stage + " observations");
+  setText(byId("stage-description"), stageDescriptions[stage]);
+  document.querySelectorAll("[data-explanation]").forEach((panel) => { panel.hidden = panel.dataset.explanation !== stage; });
+  const checks = observationChecks().filter((check) => check.stage === stage);
+  const stageCounters = {
+    Flink: {online_signals: outputs(topics.online), canonical_revisions: view.canonical,
+      watermark_markers: (view.metrics?.observedClocks ?? 0) + " / " + (view.metrics?.expectedClocks ?? 0)},
+    Pipeline: {published: view.published, canonical: view.canonical, rejected: outputs(topics.rejected),
+      edge_changes: outputs(topics.edges), feature_vectors: outputs(topics.features)},
+    Oracle: {graph_signals: outputs(topics.graph), sampled_edges: view.oracleEdges.length}
+  }[stage];
+  const key = JSON.stringify([stage, view.state, checks, stageCounters, view.metrics?.algorithms]);
+  if (key === checkKey) return;
+  checkKey = key;
+  byId("stage-details").replaceChildren(...metricTiles(stageCounters));
+  const focused = document.activeElement?.dataset.check;
+  const rows = checks.map((check) => {
+    const row = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "check";
+    button.dataset.check = check.id;
+    const label = document.createElement("span");
+    label.textContent = check.label;
+    const status = document.createElement("span");
+    status.className = "check-icon" + (check.observed ? " pass" : "");
+    const algorithm = view.signals?.[check.id]?.algorithm ?? check.id;
+    const observed = check.observed ? view.metrics?.algorithms?.[algorithm] : null;
+    status.textContent = observed ? "Observed · " + format(observed) : checkStatus(check);
+    button.append(label, status);
+    button.addEventListener("click", () => openEvidence(check.id));
+    row.append(button);
+    return row;
+  });
+  byId("checks").replaceChildren(...rows);
+  if (focused && !dialog.open) rows.find((row) => row.firstChild.dataset.check === focused)?.firstChild.focus();
+}
+
+function renderOverview() {
+  if (!view) return;
+  const received = view.published;
+  const onlineCount = outputs(topics.online);
+  const graphCount = outputs(topics.graph);
+  setText(byId("stage-kafka"), received ? format(received) + " acknowledged" : "Ready for events");
+  setText(byId("stage-flink"), onlineCount ? format(onlineCount) + " online signals" : "Waiting for evidence");
+  setText(byId("stage-oracle"), graphCount ? format(graphCount) + " graph signals" : "Waiting for graph work");
+  const counts = view.metrics?.partitions ?? {};
+  const known = Array.isArray(system?.partitions) ? system.partitions.map(String) : [];
+  const partitions = [...new Set([...known, ...Object.keys(counts)])].sort((a, b) => Number(a) - Number(b));
+  setText(byId("partition-total"), partitions.length);
+  if (partitions.length) {
+    const max = Math.max(1, ...Object.values(counts));
+    const rows = partitions.map((id) => {
+      const count = counts[id] ?? 0;
+      const row = document.createElement("div");
+      row.className = "partition-row";
       const label = document.createElement("span");
-      label.textContent = check.label;
-      const icon = document.createElement("span");
-      icon.className = "check-icon" + (check.observed ? " pass" : "");
-      icon.textContent = check.observed ? "Observed" : "Pending";
-      button.append(label, icon);
-      button.addEventListener("click", () => {
-        selected = check.id;
-        renderChecks();
-      });
-      row.append(button);
+      label.textContent = "Partition " + id;
+      const meter = document.createElement("meter");
+      meter.max = max;
+      meter.value = count;
+      meter.setAttribute("aria-label", "Partition " + id + " acknowledged records");
+      const total = document.createElement("strong");
+      total.textContent = format(count);
+      row.append(label, meter, total);
       return row;
     });
-    byId("checks").replaceChildren(...rows);
-    if (focused) rows.find((row) => row.firstChild.dataset.check === focused)?.firstChild.focus();
+    byId("partition-activity").replaceChildren(...rows);
   }
-  renderDetail(checks.find(({id}) => id === selected));
+  const observed = view.checks.filter((check) => check.observed && check.stage !== "Pipeline");
+  const overview = byId("overview-signals");
+  const observations = JSON.stringify(observed);
+  if (overview.dataset.observations === observations) return;
+  overview.dataset.observations = observations;
+  const focused = document.activeElement?.dataset.check;
+  if (observed.length) {
+    const buttons = observed.map((check) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.check = check.id;
+      button.textContent = check.label;
+      button.addEventListener("click", () => openEvidence(check.id));
+      return button;
+    });
+    overview.replaceChildren(...buttons);
+    if (focused && !dialog.open) buttons.find((button) => button.dataset.check === focused)?.focus();
+  } else {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = view.state === "COMPLETE" ? "No detector matched this stream." : "Detector evidence appears here as it arrives.";
+    overview.replaceChildren(empty);
+  }
 }
 
 function renderInput() {
-  const key = JSON.stringify([view.runId, view.transactions.length]);
+  const key = JSON.stringify([view.runId, view.transactions]);
   if (key === inputKey) return;
   inputKey = key;
-  setText(byId("transaction-count"), view.transactions.length ? String(view.transactions.length) : "");
+  const length = view.transactions.length;
+  const planned = view.metrics?.planned ?? 0;
+  setText(byId("transaction-count"), length ? (planned > length ? format(length) + " of " + format(planned) : format(length)) : "");
+  const currencyFormats = new Map();
   const short = (token) => token?.replace(view.runId + "~", "") ?? "";
   const rows = view.transactions.map((event) => {
+    if (!currencyFormats.has(event.currency)) currencyFormats.set(event.currency,
+      new Intl.NumberFormat(undefined, {style: "currency", currency: event.currency}));
+    const amount = currencyFormats.get(event.currency);
+    const units = 10 ** amount.resolvedOptions().maximumFractionDigits;
+    const values = [short(event.transactionId), event.revision, short(event.senderId), short(event.receiverId),
+      amount.format(event.amountMinor / units), event.status, new Date(event.eventTime).toISOString()];
     const row = document.createElement("tr");
-    const amount = new Intl.NumberFormat(undefined, {style: "currency", currency: event.currency});
-    const columns = [
-      short(event.transactionId), event.revision, short(event.senderId), short(event.receiverId),
-      amount.format(event.amountMinor / 100), event.status, new Date(event.eventTime).toISOString().slice(11, 23) + " UTC"
-    ];
-    for (const value of columns) {
+    for (const value of values) {
       const cell = document.createElement("td");
       cell.textContent = value;
       row.append(cell);
@@ -134,28 +395,55 @@ function renderInput() {
   byId("transactions").replaceChildren(...rows);
 }
 
+function updateRunControls() {
+  const active = activeStates.has(view?.state);
+  for (const id of ["run", "generate", "send-transaction", "upload-jsonl"]) byId(id).disabled = requestPending || active;
+  byId("stop").hidden = !active;
+  byId("stop").disabled = requestPending || view?.state === "STOPPING" || view?.state === "CANCELLING";
+}
+
 function render(result) {
   view = result;
-  const active = posting || running.has(view.state);
-  const count = view.checks.filter(({observed}) => observed).length;
-  byId("run").disabled = active;
+  updateRunControls();
+  const now = performance.now();
+  if (lastRate.runId !== view.runId) lastRate = {runId: view.runId, at: now, count: 0, value: 0, state: null};
+  if (view.published > lastRate.count && now > lastRate.at) {
+    lastRate.value = Math.round((view.published - lastRate.count) * 1000 / (now - lastRate.at));
+  } else if (view.state === "PUBLISHING" && lastRate.state === "PUBLISHING") {
+    lastRate.value = 0;
+  }
+  lastRate = {...lastRate, at: now, count: view.published, state: view.state};
+  const observed = view.checks.filter((check) => check.observed).length;
+  const guided = view.metrics?.mode === "GUIDED";
   setText(byId("status"), stateLabels[view.state] ?? view.state);
   setText(byId("status-detail"), view.message);
-  setText(byId("published"), String(view.published));
-  setText(byId("canonical"), String(view.canonical));
-  setText(byId("count"), count + " / " + view.checks.length);
+  setText(byId("published"), format(view.published));
+  setText(byId("canonical"), format(view.canonical));
+  setText(byId("count"), guided ? observed + " / " + view.checks.length : observed);
+  const publicationMillis = view.metrics?.publishElapsedMillis ?? 0;
+  const rate = publicationMillis > 0 ? Math.round(view.published * 1000 / publicationMillis) : lastRate.value;
+  setText(byId("rate"), format(rate));
+  const planned = view.metrics?.planned ?? 0;
+  const progress = byId("run-progress");
+  progress.hidden = !view.runId;
+  progress.value = guided ? 100 * observed / Math.max(1, view.checks.length) :
+    (planned ? 100 * Math.min(1, view.published / planned) : 0);
+  progress.setAttribute("aria-label", guided ? "Guided observation progress" : "Transaction publication progress");
   setText(byId("run-id"), view.runId ? view.runId + (view.asOf ? " · " + new Date(view.asOf).toISOString() : "") : "");
-  renderChecks();
+  renderOverview();
+  renderStage();
   renderInput();
+  if (dialog.open) renderDetail();
 }
 
 async function refresh() {
   try {
-    if (!posting) {
+    const version = requestVersion;
+    if (!requestPending) {
       const response = await fetch("/api/demo/run", {cache: "no-store"});
       if (!response.ok) throw new Error("Status request failed");
-      const result = await response.json();
-      if (!posting) render(result);
+      const snapshot = await response.json();
+      if (version === requestVersion && !requestPending) render(snapshot);
     }
   } catch {
     setText(byId("status-detail"), "The demo server is unavailable. Reconnecting…");
@@ -164,35 +452,134 @@ async function refresh() {
   }
 }
 
-document.querySelectorAll(".tab").forEach((button) => {
+async function refreshSystem() {
+  try {
+    const response = await fetch("/api/demo/system", {cache: "no-store"});
+    if (!response.ok) throw new Error("Service status unavailable");
+    system = await response.json();
+    const jobs = system.flink?.jobs ?? [];
+    setText(byId("system-flink"), system.flink?.reachable ?
+      (jobs.length ? jobs.map((job) => job.name + " · " + job.state).join(" / ") : "Flink reachable · no jobs returned") : "Flink unavailable");
+    setText(byId("system-oracle"), system.oracle?.reachable ? "Oracle service healthy" : "Oracle service unavailable");
+    byId("system-flink").dataset.connected = Boolean(system.flink?.reachable);
+    byId("system-oracle").dataset.connected = Boolean(system.oracle?.reachable);
+    renderOverview();
+    renderJobs();
+  } catch {
+    setText(byId("system-flink"), "Flink status unavailable");
+    setText(byId("system-oracle"), "Oracle status unavailable");
+    byId("system-flink").dataset.connected = false;
+    byId("system-oracle").dataset.connected = false;
+  } finally {
+    setTimeout(refreshSystem, 5000);
+  }
+}
+
+async function send(path, method, contentType, body) {
+  if (requestPending) return;
+  requestPending = true;
+  requestVersion++;
+  updateRunControls();
+  showMessage(method === "DELETE" ? "Stopping the run…" : "Preparing the transaction input…");
+  try {
+    const response = await fetch(path, {method, headers: contentType ? {"Content-Type": contentType} : {}, body});
+    const result = await response.json().catch(() => null);
+    if (result?.checks) render(result);
+    if (response.status === 409) {
+      showMessage("A run is already active. Wait for it to finish or stop it first.", true);
+    } else if (!response.ok) {
+      showMessage(result?.error ?? result?.message ?? "The request could not be completed.", true);
+    } else {
+      showMessage(method === "DELETE" ? "Stop requested. Acknowledged transactions remain in Kafka." : "Input accepted. Follow the run in Observations.");
+    }
+  } catch {
+    showMessage("Could not reach the demo server. Check that the service is running.", true);
+  } finally {
+    requestPending = false;
+    updateRunControls();
+  }
+}
+
+function selectStage(name) {
+  stage = name;
+  renderStage();
+}
+
+tabs.forEach((tab) => tab.addEventListener("click", () => selectStage(tab.dataset.stage)));
+dialog.addEventListener("close", () => {
+  if (dialog.open) return;
+  if (dialogOpener) {
+    const buttons = [...document.querySelectorAll("button[data-check], button[data-job]")];
+    buttons.find((button) => !button.closest("[hidden]") &&
+      ((dialogOpener.check && button.dataset.check === dialogOpener.check) ||
+       (dialogOpener.job && button.dataset.job === dialogOpener.job)))?.focus();
+  }
+  dialogOpener = null;
+  selectedJob = null;
+  detailKey = null;
+});
+document.querySelectorAll("[data-open-stage]").forEach((button) => {
+  button.addEventListener("click", () => selectStage(button.dataset.openStage));
+});
+sourceTabs.forEach((button) => button.addEventListener("click", () => {
+  sourceTabs.forEach((item) => {
+    const selected = item === button;
+    item.setAttribute("aria-pressed", String(selected));
+    byId("source-" + item.dataset.source).hidden = !selected;
+  });
+  showMessage("");
+}));
+
+function syncPartitionMode() {
+  byId("generator-partition").disabled = byId("generator-partition-mode").value !== "PINNED";
+}
+byId("generator-partition-mode").addEventListener("change", syncPartitionMode);
+document.querySelectorAll("[data-preset]").forEach((button) => {
   button.addEventListener("click", () => {
-    stage = button.dataset.stage;
-    document.querySelectorAll(".tab").forEach((tab) => tab.setAttribute("aria-pressed", String(tab === button)));
-    if (view) renderChecks();
+    const values = presetValues[button.dataset.preset];
+    for (const [field, value] of Object.entries(values)) byId("generator-" + (field === "mode" ? "partition-mode" : field)).value = value;
+    syncPartitionMode();
   });
 });
 
-byId("run").addEventListener("click", async () => {
-  posting = true;
-  byId("run").disabled = true;
-  try {
-    const response = await fetch("/api/demo/run", {
-      method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"
-    });
-    if (response.status !== 202 && response.status !== 409) throw new Error("Run request failed");
-    posting = false;
-    render(await response.json());
-  } catch {
-    posting = false;
-    byId("run").disabled = false;
-    setText(byId("status-detail"), "Could not start the scenario. Check the demo server logs.");
-  }
+byId("run").addEventListener("click", () => send("/api/demo/run", "POST", "application/json", "{}"));
+byId("stop").addEventListener("click", () => send("/api/demo/run", "DELETE"));
+byId("source-generator").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const integer = (field) => Number(byId("generator-" + field).value);
+  const partitionStrategy = byId("generator-partition-mode").value;
+  const request = {
+    count: integer("count"), accounts: integer("accounts"), seed: integer("seed"),
+    distribution: byId("generator-distribution").value, ratePerSecond: integer("rate"),
+    partitionStrategy, partition: partitionStrategy === "PINNED" ? integer("partition") : null
+  };
+  send("/api/demo/generate", "POST", "application/json", JSON.stringify(request));
+});
+byId("transaction-example").addEventListener("click", () => {
+  byId("transaction-file").value = "";
+  byId("transaction-json").value = JSON.stringify({
+    transactionId: "payment-1", revision: 1, eventTime: Date.now(), senderId: "customer-1", receiverId: "merchant-1",
+    amountMinor: 4250, currency: "PLN", status: "POSTED", deviceId: "device-1"
+  }, null, 2);
+});
+byId("source-transaction").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const body = byId("transaction-file").files[0] ?? byId("transaction-json").value.trim();
+  if (!body) return showMessage("Choose a JSON file or paste one transaction.", true);
+  send("/api/demo/transaction?replay=" + byId("transaction-replay").checked, "POST", "application/json", body);
+});
+byId("source-jsonl").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const file = byId("jsonl-file").files[0];
+  if (!file) return showMessage("Choose a JSON Lines file.", true);
+  send("/api/demo/jsonl?replay=" + byId("jsonl-replay").checked, "POST", "application/x-ndjson", file);
 });
 
-const linkHost = new URL(window.location.origin);
-linkHost.port = "8081";
-byId("flink-link").href = linkHost.toString();
-linkHost.port = "8086";
-linkHost.pathname = "/actuator/prometheus";
-byId("metrics-link").href = linkHost.toString();
+const links = new URL(window.location.origin);
+links.port = "8081";
+byId("flink-link").href = links.toString();
+links.port = "8086";
+links.pathname = "/actuator/prometheus";
+byId("metrics-link").href = links.toString();
 refresh();
+refreshSystem();

@@ -4,6 +4,12 @@ set -euo pipefail
 flink=/opt/flink/bin/flink
 cluster=jobmanager:8081
 job_jar=/opt/bankstream/signal-flink-job.jar
+parallelism=${DEMO_FLINK_PARALLELISM:-2}
+
+if ! [[ "$parallelism" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s\n' 'DEMO_FLINK_PARALLELISM must be a positive integer.' >&2
+    exit 2
+fi
 
 submit_if_missing() {
     local name=$1
@@ -17,7 +23,8 @@ submit_if_missing() {
         return
     fi
     "$flink" run -d -m "$cluster" -c "$entrypoint" "$job_jar" \
-        --brokers kafka:9092 --checkpoints "$checkpoints" --parallelism 1 "$@"
+        --brokers kafka:9092 --checkpoints "$checkpoints" --parallelism "$parallelism" \
+        --kafka.partition.discovery.interval.ms 10000 "$@"
 }
 
 submit_if_missing bankstream-transaction-signals io.bankstream.flink.SignalPipeline \
