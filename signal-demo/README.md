@@ -53,6 +53,8 @@ If the separate `oracle-init` container reported `ORA-01017` on its SYS login, t
 ```bash
 docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 oracle &&
 docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local &&
+docker compose -f signal-demo/compose.yaml run --rm kafka-init &&
+docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
@@ -67,6 +69,8 @@ If Oracle startup fails with `ORA-00600` and `libshpkavx2.so` after switching fr
 ```bash
 docker compose -f signal-demo/compose.yaml up -d --force-recreate --wait --wait-timeout 360 oracle &&
 docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local &&
+docker compose -f signal-demo/compose.yaml run --rm kafka-init &&
+docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
@@ -132,6 +136,21 @@ The fixture uses synthetic Kafka CreateTime timestamps. Each run takes the next 
 ```bash
 java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 ```
+
+### Kafka acknowledgments with no downstream results
+
+The published count shows Kafka acknowledgments. After resuming an interrupted deployment or upgrading an existing broker, run both setup steps before starting a new guided scenario. `kafka-init` creates missing topics, including `transactions.decisions.v1` and `signals.repair.v1`. `flink-submit` submits missing demo jobs and skips active jobs of the same name.
+
+```bash
+docker compose -f signal-demo/compose.yaml run --rm kafka-init &&
+docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
+docker compose -f signal-demo/compose.yaml exec -T jobmanager \
+  /opt/flink/bin/flink list -m jobmanager:8081
+```
+
+Wait for `bankstream-transaction-signals` and `bankstream-feature-view` to show `RUNNING`. Start a fresh guided run. If it produces no canonical records, inspect the Flink job exceptions and checkpoint status. If it produces canonical records but Oracle stays empty, inspect `signal-service` logs and confirm its configured `SIGNAL_APP` login works in `FREEPDB1`.
+
+In `FREEPDB1`, the current projection archives raw Kafka input in `SIGNAL_APP.BS_DELIVERY` independently of Flink. `SIGNAL_APP.BS_TRANSACTION` contains the projection of canonical Flink output. Checking both distinguishes a projection failure from a delay or failure in canonical processing.
 
 ## Operate the local stack
 

@@ -32,6 +32,7 @@ import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.PartitionInfo;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
@@ -247,7 +248,13 @@ final class DemoRunner {
     }
 
     private static List<TopicPartition> partitions(KafkaConsumer<String, String> consumer, String topic) {
-        List<PartitionInfo> available = consumer.partitionsFor(topic, REQUEST_TIMEOUT);
+        List<PartitionInfo> available;
+        try {
+            available = consumer.partitionsFor(topic, REQUEST_TIMEOUT);
+        } catch (TimeoutException unavailable) {
+            throw new IllegalArgumentException(
+                    "Kafka did not return metadata for " + topic + ". Check Kafka and run kafka-init.", unavailable);
+        }
         if (available.isEmpty()) {
             throw new IllegalArgumentException("Demo topic is missing: " + topic + ". Run kafka-init on the demo broker.");
         }
@@ -297,6 +304,8 @@ final class DemoRunner {
     }
 
     private static void startWatching(KafkaConsumer<String, String> consumer) {
+        partitions(consumer, Topics.DECISIONS);
+        partitions(consumer, Topics.REPAIRS);
         List<TopicPartition> targets = OBSERVATION_TOPICS.stream()
                 .flatMap(topic -> partitions(consumer, topic).stream()).toList();
         Map<TopicPartition, Long> starts = consumer.endOffsets(targets, REQUEST_TIMEOUT);
