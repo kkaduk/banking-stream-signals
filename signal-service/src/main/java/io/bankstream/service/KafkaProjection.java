@@ -1,11 +1,12 @@
 package io.bankstream.service;
 
-import io.bankstream.contracts.GraphEdge;
 import io.bankstream.contracts.Json;
-import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
-import io.bankstream.contracts.TransactionEvent;
 import io.bankstream.oracle.OracleSignalStore;
+import io.bankstream.oracle.ProjectionStore.Cursor;
+import io.bankstream.oracle.ProjectionStore.Delivery;
+import io.bankstream.oracle.ProjectionStore.Rejection;
+import io.bankstream.oracle.ProjectionStore;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -13,17 +14,23 @@ import io.micrometer.core.instrument.Timer;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.ToLongFunction;
-import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRebalanceListener;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.Metric;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -37,34 +44,39 @@ final class KafkaProjection implements SmartLifecycle {
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(500);
     private static final Duration COMMIT_TIMEOUT = Duration.ofSeconds(10);
 
+    private final ProjectionStore projection;
     private final KafkaSettings settings;
     private final KafkaProducer<String, String> producer;
     private final MeterRegistry meters;
-    private final List<Worker<?>> workers = new ArrayList<>();
+    private final List<Worker> workers = new ArrayList<>();
     private volatile boolean running;
+    private SourceInventory inventory;
 
     KafkaProjection(KafkaSettings settings, KafkaProducer<String, String> producer, OracleSignalStore store,
                     MeterRegistry meters) {
         this.settings = settings;
         this.producer = producer;
         this.meters = meters;
-        register("transactions", Topics.TRANSACTIONS, TransactionEvent.class, TransactionEvent::eventTime,
-                store::recordTransactions);
-        register("edges", Topics.EDGES, GraphEdge.class, GraphEdge::eventTime, store::recordEdges);
-        register("online-signals", Topics.SIGNALS, Signal.class, Signal::eventTime, store::recordSignals);
-        register("graph-signals", Topics.GRAPH_SIGNALS, Signal.class, Signal::eventTime, store::recordSignals);
+        this.projection = new ProjectionStore(store);
+        register("source", Topics.RAW);
+        register("transactions", Topics.TRANSACTIONS);
+        register("edges", Topics.EDGES);
+        register("online-signals", Topics.SIGNALS);
+        register("graph-signals", Topics.GRAPH_SIGNALS);
+        register("decisions", Topics.DECISIONS);
+        register("repairs", Topics.REPAIRS);
     }
 
-    private <T> void register(String role, String topic, Class<T> type, ToLongFunction<T> eventTime,
-                              BatchWriter<T> writer) {
+    private void register(String role, String topic) {
         for (int worker = 0; worker < settings.workersPerTopic(); worker++) {
-            workers.add(new Worker<>(role, topic, type, eventTime, writer, worker));
+            workers.add(new Worker(role, topic, worker));
         }
     }
 
     @Override
     public synchronized void start() {
         if (!running) {
+            inventory = new SourceInventory(settings, projection);
             running = true;
             workers.forEach(Worker::start);
         }
@@ -76,6 +88,10 @@ final class KafkaProjection implements SmartLifecycle {
         workers.forEach(Worker::requestStop);
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         workers.forEach(worker -> worker.awaitStop(deadline));
+        if (inventory != null) {
+            inventory.close();
+            inventory = null;
+        }
     }
 
     @Override
@@ -83,23 +99,10 @@ final class KafkaProjection implements SmartLifecycle {
         return running;
     }
 
-    @FunctionalInterface
-    private interface BatchWriter<T> {
-        int write(List<T> values) throws SQLException;
-    }
-
-    private record Rejection(String topic, int partition, long offset, long kafkaTimestamp, String reason) {
-        String identity() {
-            return topic + ":" + partition + ":" + offset;
-        }
-    }
-
-    private final class Worker<T> implements Runnable {
+    private final class Worker implements Runnable, ConsumerRebalanceListener {
+        private final Map<TopicPartition, Cursor> cursors = new HashMap<>();
         private final String role;
         private final String topic;
-        private final Class<T> type;
-        private final ToLongFunction<T> eventTime;
-        private final BatchWriter<T> writer;
         private final String name;
         private final Counter written;
         private final Counter replayed;
@@ -109,15 +112,12 @@ final class KafkaProjection implements SmartLifecycle {
         private final Timer eventAge;
         private final AtomicLong lag = new AtomicLong(-1);
         private final AtomicLong connected = new AtomicLong();
-        private volatile KafkaConsumer<String, String> consumer;
+        private volatile KafkaConsumer<String, byte[]> consumer;
         private volatile Thread thread;
 
-        Worker(String role, String topic, Class<T> type, ToLongFunction<T> eventTime, BatchWriter<T> writer, int number) {
+        Worker(String role, String topic, int number) {
             this.role = role;
             this.topic = topic;
-            this.type = type;
-            this.eventTime = eventTime;
-            this.writer = writer;
             name = "signal-projection-" + role + "-" + number;
             written = meters.counter("bank.signals.projection.records", "topic", topic, "outcome", "written");
             replayed = meters.counter("bank.signals.projection.records", "topic", topic, "outcome", "duplicate-or-stale");
@@ -139,7 +139,7 @@ final class KafkaProjection implements SmartLifecycle {
         }
 
         void requestStop() {
-            KafkaConsumer<String, String> active = consumer;
+            KafkaConsumer<String, byte[]> active = consumer;
             if (active != null) {
                 active.wakeup();
             }
@@ -166,13 +166,16 @@ final class KafkaProjection implements SmartLifecycle {
             long delay = 1_000;
             while (running && !Thread.currentThread().isInterrupted()) {
                 try {
-                    consumer = new KafkaConsumer<>(settings.consumerProperties(role));
-                    consumer.subscribe(List.of(topic));
+                    cursors.clear();
+                    var properties = settings.consumerProperties(role);
+                    properties.put("value.deserializer", ByteArrayDeserializer.class);
+                    properties.put("auto.offset.reset", "none");
+                    consumer = new KafkaConsumer<>(properties);
+                    consumer.subscribe(List.of(topic), this);
                     while (running) {
-                        ConsumerRecords<String, String> batch = consumer.poll(POLL_TIMEOUT);
+                        ConsumerRecords<String, byte[]> batch = consumer.poll(POLL_TIMEOUT);
                         updateLag();
-                        if (!batch.isEmpty()) {
-                            process(batch);
+                        if (process(batch)) {
                             delay = 1_000;
                         }
                     }
@@ -195,38 +198,85 @@ final class KafkaProjection implements SmartLifecycle {
             }
         }
 
-        private void process(ConsumerRecords<String, String> batch) throws Exception {
-            Timer.Sample sample = Timer.start(meters);
-            try {
-                List<T> accepted = new ArrayList<>(batch.count());
-                List<Rejection> invalid = new ArrayList<>();
-                for (ConsumerRecord<String, String> record : batch) {
-                    try {
-                        accepted.add(Json.read(record.value(), type));
-                    } catch (IllegalArgumentException malformed) {
-                        invalid.add(new Rejection(topic, record.partition(), record.offset(),
-                                record.timestamp(), "INVALID_WIRE_RECORD"));
-                    }
+        @Override
+        public void onPartitionsRevoked(Collection<TopicPartition> partitions) {
+            partitions.forEach(cursors::remove);
+        }
+
+        @Override
+        public void onPartitionsAssigned(Collection<TopicPartition> partitions) {
+            if (partitions.isEmpty()) {
+                return;
+            }
+            inventory.verify(List.of(topic));
+            Map<TopicPartition, Long> starts = consumer.beginningOffsets(partitions);
+            Map<TopicPartition, Long> ends = consumer.endOffsets(partitions);
+            var committed = consumer.committed(Set.copyOf(partitions));
+            for (TopicPartition partition : partitions) {
+                try {
+                    OffsetAndMetadata offset = committed.get(partition);
+                    Cursor cursor = projection.claim(topic, partition.partition(), starts.get(partition),
+                            ends.get(partition), offset == null ? null : offset.offset());
+                    consumer.seek(partition, cursor.next());
+                    cursors.put(partition, cursor);
+                    notifyRejections(cursor);
+                } catch (Exception failure) {
+                    throw new IllegalStateException("Cannot resume verified partition progress", failure);
                 }
-                if (!accepted.isEmpty()) {
-                    int count = writer.write(accepted);
-                    written.increment(count);
-                    replayed.increment(accepted.size() - count);
+            }
+        }
+
+        private void notifyRejections(Cursor cursor) throws Exception {
+            while (true) {
+                List<Rejection> pending = projection.unnotified(cursor);
+                if (pending.isEmpty()) {
+                    return;
                 }
-                for (Rejection item : invalid) {
+                for (Rejection item : pending) {
                     producer.send(new ProducerRecord<>(settings.rejectedTopic(), item.identity(), Json.write(item)))
                             .get(20, TimeUnit.SECONDS);
-                    rejected.increment();
                 }
+                projection.notified(pending);
+            }
+        }
 
-                // Every valid row in the poll is durable, and every malformed record is quarantined.
-                // A failed commit replays the batch; Oracle revision keys make projection idempotent.
-                consumer.commitSync(COMMIT_TIMEOUT);
-                long now = System.currentTimeMillis();
-                accepted.forEach(value -> eventAge.record(
-                        Math.max(0, now - eventTime.applyAsLong(value)), TimeUnit.MILLISECONDS));
+        private boolean process(ConsumerRecords<String, byte[]> batch) throws Exception {
+            Map<TopicPartition, OffsetAndMetadata> offsets = new HashMap<>();
+            Timer.Sample sample = Timer.start(meters);
+            try {
+                for (var entry : cursors.entrySet()) {
+                    TopicPartition partition = entry.getKey();
+                    long next = consumer.position(partition);
+                    if (entry.getValue().next() == next) {
+                        continue;
+                    }
+                    List<Delivery> items = batch.records(partition).stream()
+                            .map(r -> Delivery.decode(topic, r.offset(), r.timestamp(), r.value())).toList();
+                    ProjectionStore.Result result = projection.project(entry.getValue(), next, items);
+                    entry.setValue(result.cursor());
+                    offsets.put(partition, new OffsetAndMetadata(next));
+                    written.increment(result.written());
+                    rejected.increment(result.quarantined());
+                    replayed.increment(Math.max(0, items.size() - result.written() - result.quarantined()));
+                    if (result.quarantined() > 0) {
+                        notifyRejections(result.cursor());
+                    }
+                    long now = System.currentTimeMillis();
+                    for (Delivery item : items) {
+                        if (item.eventTime() != null) {
+                            eventAge.record(Math.max(0, now - item.eventTime()), TimeUnit.MILLISECONDS);
+                        }
+                    }
+                }
+                if (offsets.isEmpty()) {
+                    return false;
+                }
+                consumer.commitSync(offsets, COMMIT_TIMEOUT);
+                return true;
             } finally {
-                sample.stop(batchTime);
+                if (!offsets.isEmpty()) {
+                    sample.stop(batchTime);
+                }
             }
         }
 
@@ -248,7 +298,7 @@ final class KafkaProjection implements SmartLifecycle {
         }
 
         private void disconnect() {
-            KafkaConsumer<String, String> active = consumer;
+            KafkaConsumer<String, byte[]> active = consumer;
             consumer = null;
             connected.set(0);
             lag.set(-1);

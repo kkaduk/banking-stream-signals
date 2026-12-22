@@ -1,6 +1,7 @@
 package io.bankstream.flink;
 
 import io.bankstream.contracts.GraphEdge;
+import io.bankstream.contracts.InputDecision;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Topics;
 import io.bankstream.flink.model.KafkaEvent;
@@ -34,11 +35,13 @@ final class CanonicalLifecycle extends KeyedProcessFunction<String, KafkaInput, 
     @Override
     public void open(OpenContext context) {
         ValueStateDescriptor<LifecycleState> descriptor = new ValueStateDescriptor<>("current-revision", LifecycleState.class);
-        descriptor.enableTimeToLive(StateTtlConfig.newBuilder(retention)
-                .setUpdateType(StateTtlConfig.UpdateType.OnCreateAndWrite)
-                .setStateVisibility(StateTtlConfig.StateVisibility.NeverReturnExpired)
-                .cleanupInRocksdbCompactFilter(1000)
-                .build());
+        if (!retention.isZero()) {
+            descriptor.enableTimeToLive(StateTtlConfig.newBuilder(retention)
+                    .setUpdateType(StateTtlConfig.UpdateType.OnCreateAndWrite)
+                    .setStateVisibility(StateTtlConfig.StateVisibility.NeverReturnExpired)
+                    .cleanupInRocksdbCompactFilter(1000)
+                    .build());
+        }
         latest = getRuntimeContext().getState(descriptor);
         invalid = getRuntimeContext().getMetricGroup().counter("invalid_transactions");
         stale = getRuntimeContext().getMetricGroup().counter("duplicate_or_stale_revisions");
@@ -51,6 +54,7 @@ final class CanonicalLifecycle extends KeyedProcessFunction<String, KafkaInput, 
         ResolvedTransaction current = input.transaction;
         if (current == null) {
             invalid.inc();
+            decision(context, input, "INVALID", input.error);
             reject(context, input.position, input.error);
             return;
         }
@@ -58,6 +62,15 @@ final class CanonicalLifecycle extends KeyedProcessFunction<String, KafkaInput, 
         LifecycleState previous = latest.value();
         if (previous != null && current.revision <= previous.transaction.revision) {
             stale.inc();
+            boolean conflict = current.revision == previous.transaction.revision
+                    && !current.original().equals(previous.transaction.original());
+            String result = current.revision < previous.transaction.revision ? "STALE"
+                    : conflict ? "CONFLICT" : "DUPLICATE";
+            decision(context, input, result, null);
+            if (conflict) {
+                context.output(OUTPUT, Coverage.issue(result, current.transactionId, input.position,
+                        current.eventTime, current.eventTime));
+            }
             return;
         }
         boolean historyEligible = current.eventTime > context.timerService().currentWatermark();
@@ -65,6 +78,14 @@ final class CanonicalLifecycle extends KeyedProcessFunction<String, KafkaInput, 
         current.firstPosted = historyEligible && current.posted() && !wasPosted;
         latest.update(new LifecycleState(current, current.firstPosted || wasPosted));
         accepted.inc();
+        decision(context, input, historyEligible ? "ACCEPTED" : "LATE", null);
+        if (!historyEligible || wasPosted || (previous == null &&
+                ("REVERSED".equals(current.status) || "CANCELLED".equals(current.status)))) {
+            long first = previous == null ? current.eventTime : previous.transaction.eventTime;
+            context.output(OUTPUT, Coverage.issue(!historyEligible ? "LATE" :
+                    wasPosted ? "CORRECTION" : "MISSING_PREDECESSOR", current.transactionId, input.position,
+                    Math.min(first, current.eventTime), Math.max(first, current.eventTime)));
+        }
 
         write(context, Topics.TRANSACTIONS, current.transactionId, current.original());
         publishEdges(context, previous == null ? null : previous.transaction, current);
@@ -74,6 +95,13 @@ final class CanonicalLifecycle extends KeyedProcessFunction<String, KafkaInput, 
             return;
         }
         out.collect(current);
+    }
+
+    private static void decision(Context context, KafkaInput input, String outcome, String reason) {
+        ResolvedTransaction tx = input.transaction;
+        write(context, Topics.DECISIONS, tx == null ? input.position : tx.transactionId,
+                new InputDecision(input.position, context.timerService().currentProcessingTime(),
+                        outcome, reason, tx == null ? null : tx.original(), tx != null && tx.firstPosted));
     }
 
     private static void publishEdges(Context context, ResolvedTransaction previous, ResolvedTransaction current) {

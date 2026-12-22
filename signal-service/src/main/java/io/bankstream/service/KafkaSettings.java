@@ -49,7 +49,7 @@ record KafkaSettings(String bootstrapServers, String groupId, int workersPerTopi
         return settings;
     }
 
-    private Map<String, Object> commonProperties() {
+    Map<String, Object> commonProperties() {
         Map<String, Object> settings = new HashMap<>(properties);
         settings.put(CommonClientConfigs.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
         return settings;

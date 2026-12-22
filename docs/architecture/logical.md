@@ -114,10 +114,11 @@ A seed's event-time cutoff applies to the **currently retained edge revisions** 
 
 ## Consumer interfaces
 
-External evaluators can consume observations individually from `signals.online.v1` and `signals.graph.v1`, or consume the per-subject view on `signals.features.v1`. Operators and lookup clients can use four read-only routes under `/api/v1`.
+External evaluators can consume observations individually from `signals.online.v1` and `signals.graph.v1`, or consume the per-subject view on `signals.features.v1`. Operators and lookup clients can use five read-only routes under `/api/v1`.
 
 | Route | Responsibility |
 | --- | --- |
+| `/customers/{customerId}/profile` | Read current account, card and active feature counts with a per-customer grant. |
 | `/signals/{signalId}` | Retrieve the highest persisted revision of an individual observation. |
 | `/entities/{subjectId}/signals` | Retrieve recent current signal occurrences for a typed subject. |
 | `/entities/{subjectId}/features` | Choose the latest active occurrence per algorithm and scope in Oracle. |

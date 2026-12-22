@@ -1,5 +1,6 @@
 package io.bankstream.flink.detector;
 
+import io.bankstream.flink.Coverage;
 import io.bankstream.flink.FlinkOptions;
 import io.bankstream.flink.SignalDetector;
 import io.bankstream.flink.SignalOutput;
@@ -69,6 +70,10 @@ public final class AdjacencyDetector implements SignalDetector {
             Long seen = links.get(neighbor);
             links.put(neighbor, seen == null ? transaction.eventTime : Math.max(seen, transaction.eventTime));
             Neighborhood view = prune(asOf);
+            if (view.removed != null) {
+                out.collect(Coverage.issue("ADJACENCY_OVERFLOW", context.getCurrentKey(), view.removed,
+                        Math.max(0, asOf - AGE), asOf + AGE));
+            }
             schedule(view.oldestTime(), context);
             if ((seen == null || seen <= asOf - AGE) && links.contains(neighbor)) {
                 Long capped = lostUntil.value();
@@ -117,7 +122,9 @@ public final class AdjacencyDetector implements SignalDetector {
             for (String key : expired) {
                 links.remove(key);
             }
+            String removed = null;
             if (degree > limit) {
+                removed = oldest;
                 links.remove(oldest);
                 Long previous = lostUntil.value();
                 long cutoff = oldestTime + AGE;
@@ -126,7 +133,7 @@ public final class AdjacencyDetector implements SignalDetector {
                 degree--;
                 oldestTime = secondOldest;
             }
-            return new Neighborhood(degree, oldestTime);
+            return new Neighborhood(degree, oldestTime, removed);
         }
 
         private void schedule(long oldestTime, Context context) throws Exception {
@@ -146,5 +153,5 @@ public final class AdjacencyDetector implements SignalDetector {
         }
     }
 
-    private record Neighborhood(int degree, long oldestTime) {}
+    private record Neighborhood(int degree, long oldestTime, String removed) {}
 }

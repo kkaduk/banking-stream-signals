@@ -30,7 +30,7 @@ create_topic() {
 }
 
 for topic in transactions.raw.v1 transactions.canonical.v1 transactions.rejected.v1 \
-    graph.edges.v1 signals.online.v1 signals.graph.v1 projection.rejected.v1; do
+    transactions.decisions.v1 signals.repair.v1 graph.edges.v1 signals.online.v1 signals.graph.v1 projection.rejected.v1; do
     create_topic "$topic" delete
 done
 create_topic signals.features.v1 compact,delete

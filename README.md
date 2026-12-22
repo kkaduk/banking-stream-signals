@@ -4,6 +4,8 @@
 
 [Complete English handbook (HTML)](output/transaction-stream-lab.html) · [Dashboard and signal walkthrough](signal-demo/docs/field-guide.md) · [Enterprise review and recovery plan](docs/architecture/enterprise.md) · [Customer attribution and current profiles in Oracle 26ai](signal-oracle/customer-profile.md)
 
+**Deployment change.** Apply [delivery.sql](signal-oracle/src/main/resources/oracle/delivery.sql) and provision the new Kafka topics before upgrading. Investigation endpoints now require a verified client certificate and an Oracle grant by default. See the [deployment, reconciliation and correction runbook](docs/architecture/operations.md).
+
 For a manual Docker deployment and a dashboard that runs synthetic transactions through the detectors, see the [demo module](signal-demo/README.md).
 
 The pipeline detects transaction-derived patterns and publishes evidence to Kafka for downstream evaluation. Java and Apache Flink handle the event-time processing. Oracle AI Database stores the latest transaction revisions, signal history, and property graph. A Spring Boot service maintains the Oracle projections, runs bounded graph analysis, and serves investigator and future agent queries.
@@ -17,6 +19,9 @@ The [backend architecture documentation](docs/architecture/README.md) follows Kr
 ```mermaid
 flowchart LR
     raw["Kafka raw transactions"] --> hot["Flink lifecycle and detector fan-out"]
+    raw --> service
+    hot --> decisions["Kafka decisions and coverage exceptions"]
+    decisions --> service
     hot --> online["Kafka online signals"]
     hot --> edges["Kafka canonical transactions and edge changes"]
     online --> service["Spring Boot projection and graph worker"]
@@ -61,6 +66,8 @@ Graph scores are proximity to **transaction behavior**. The system uses the tran
 | Topic | Key | Contract |
 | --- | --- | --- |
 | `transactions.raw.v1` | `transactionId` | Source lifecycle revision |
+| `transactions.decisions.v1` | Transaction ID or invalid input position | Source position, observed time, outcome, available transaction and first-post eligibility |
+| `signals.repair.v1` | Stable issue ID | Coverage reason, affected key, reference and time interval |
 | `transactions.canonical.v1` | `transactionId` | Accepted revision with normalized fields |
 | `graph.edges.v1` | `edgeId` | Typed directed transfer or observed identifier association |
 | `signals.online.v1` | `signalId` | Online event-time observation |
@@ -99,7 +106,7 @@ KAFKA_PARTITIONS=1 KAFKA_REPLICATION_FACTOR=1 KAFKA_MIN_INSYNC_REPLICAS=1 ops/cr
 
 Single-broker development needs broker settings `transaction.state.log.replication.factor=1`, `transaction.state.log.min.isr=1` and `offsets.topic.replication.factor=1`. Kafka application clients support uncompressed or gzip records. Set `KAFKA_COMMAND_CONFIG` for Kafka CLI credentials. Pass Flink client settings as `--kafka.<property> <value>` and Spring Boot client settings under `signals.kafka.properties`. Keep credentials in protected deployment configuration.
 
-**Oracle schema.** Run [schema.sql](signal-oracle/src/main/resources/oracle/schema.sql) in the intended application schema. It defines the SQL property graph over Oracle tables. For customer profiles, apply [customer-profile.sql](signal-oracle/src/main/resources/oracle/customer-profile.sql) next and load effective-dated master data using the [customer model guide](signal-oracle/customer-profile.md). Run [vector-index.sql](signal-oracle/src/main/resources/oracle/vector-index.sql) as well if enabling approximate Oracle vector search. Configure `ORACLE_JDBC_URL`, `ORACLE_USER` and `ORACLE_PASSWORD` in the application environment.
+**Oracle schema.** Run [schema.sql](signal-oracle/src/main/resources/oracle/schema.sql) in the intended application schema. It defines the SQL property graph over Oracle tables. Apply [delivery.sql](signal-oracle/src/main/resources/oracle/delivery.sql) for projection, access and recovery. For customer profiles, apply [customer-profile.sql](signal-oracle/src/main/resources/oracle/customer-profile.sql) next and load effective-dated master data using the [customer model guide](signal-oracle/customer-profile.md). Run [vector-index.sql](signal-oracle/src/main/resources/oracle/vector-index.sql) as well if enabling approximate Oracle vector search. Configure `ORACLE_JDBC_URL`, `ORACLE_USER` and `ORACLE_PASSWORD` in the application environment.
 
 **Flink jobs.** Submit both jobs to your Flink cluster. Give each a durable checkpoint location visible to all task managers. The feature job appends `-features` to the supplied Kafka group and transaction prefix.
 
@@ -118,7 +125,7 @@ These file paths are for a single-host environment. Set job-specific groups and 
 GRAPH_WORKER_ENABLED=true java -jar signal-service/target/signal-service-1.0.0-SNAPSHOT.jar
 ```
 
-Role switches are `KAFKA_PROJECTION_ENABLED`, `SIGNAL_API_ENABLED` and `GRAPH_WORKER_ENABLED`. Start with one graph worker instance. Use `KAFKA_PROJECTION_WORKERS`, `KAFKA_PROJECTION_BATCH_SIZE`, and `ORACLE_POOL_SIZE` to tune projection concurrency. Configure graph lookback, settle delay, iteration rounds, and fan-out via [application.properties](signal-service/src/main/resources/application.properties). Set `GRAPH_ANN_ENABLED=true` after provisioning the vector index. The HTTP listener binds to loopback by default.
+Role switches are `KAFKA_PROJECTION_ENABLED`, `SIGNAL_API_ENABLED`, `SIGNAL_AUDIT_ENABLED` and `GRAPH_WORKER_ENABLED`. Graph workers lease pending seeds and publications. Run independent audit readers for raw records and both signal lanes. Use `KAFKA_PROJECTION_WORKERS`, `KAFKA_PROJECTION_BATCH_SIZE`, and `ORACLE_POOL_SIZE` to tune projection concurrency. Configure graph lookback, settle delay, iteration rounds, and fan-out via [application.properties](signal-service/src/main/resources/application.properties). Set `GRAPH_ANN_ENABLED=true` after provisioning the vector index. The HTTP listener binds to loopback by default.
 
 **Isolated smoke fixture.** After both jobs are running, publish the sample to an isolated one-partition development broker.
 
@@ -130,7 +137,7 @@ ops/smoke-events.sh | "$KAFKA_BIN/kafka-console-producer.sh" \
   --topic signals.online.v1 --from-beginning --isolation-level read_committed --timeout-ms 15000
 ```
 
-The input contains a three-transfer cycle, a relay, inbound fan-in, a duplicate revision and a later event to move the watermark. Check for `CIRCULAR_TRANSFER_3`, `RAPID_RELAY` and `FAN_IN`. After the projection catches up, query the signal ID from Kafka at `GET /api/v1/signals/{signalId}`.
+The input contains a three-transfer cycle, a relay, inbound fan-in, a duplicate revision and a later event to move the watermark. Check for `CIRCULAR_TRANSFER_3`, `RAPID_RELAY` and `FAN_IN`. After the projection catches up, use an authorized certificate and purpose to query the signal ID from Kafka at `GET /api/v1/signals/{signalId}`.
 
 ## Extend the pipeline
 

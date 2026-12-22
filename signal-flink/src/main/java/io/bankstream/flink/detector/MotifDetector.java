@@ -1,5 +1,6 @@
 package io.bankstream.flink.detector;
 
+import io.bankstream.flink.Coverage;
 import io.bankstream.flink.FlinkOptions;
 import io.bankstream.flink.SignalDetector;
 import io.bankstream.flink.SignalOutput;
@@ -23,6 +24,8 @@ import org.apache.flink.streaming.api.functions.co.KeyedCoProcessFunction;
 import org.apache.flink.util.Collector;
 
 public final class MotifDetector implements SignalDetector {
+    private static final org.apache.flink.util.OutputTag<KafkaEvent> REPAIRS =
+            new org.apache.flink.util.OutputTag<>("motif-repairs") {};
     private static final long RELAY = Duration.ofMinutes(10).toMillis();
     private static final long WINDOW = Duration.ofHours(1).toMillis();
     private static final long PANE = Duration.ofMinutes(1).toMillis();
@@ -37,7 +40,7 @@ public final class MotifDetector implements SignalDetector {
                 .name("Posted motif observations").uid("motifs-posted-v1")
                 .map(transaction -> new Leg(transaction, false))
                 .name("Transfer motif legs").uid("motif-legs-v1");
-        DataStream<Path> paths = transfers.flatMap((Leg leg, Collector<Leg> out) -> {
+        var paths = transfers.flatMap((Leg leg, Collector<Leg> out) -> {
                     out.collect(leg);
                     out.collect(leg.incoming());
                 }).returns(Leg.class).name("Route legs by middle account").uid("motif-middle-route-v1")
@@ -62,7 +65,7 @@ public final class MotifDetector implements SignalDetector {
                 .keyBy(path -> StableIds.of(path.first.from, path.first.currency))
                 .process(new TwoHopSketch(options.fanThreshold()))
                 .name("Two-hop relay neighborhood sketches").uid("two-hop-neighborhood-v1");
-        return relays.union(cycles, twoHopSketches);
+        return relays.union(cycles, twoHopSketches, paths.getSideOutput(REPAIRS));
     }
 
     private static double similarity(Leg first, Leg second) {
@@ -210,7 +213,7 @@ public final class MotifDetector implements SignalDetector {
             evictions = context.getMetricGroup().counter(name + "_evictions");
         }
 
-        void put(String id, T newValue, long watermark) throws Exception {
+        KafkaEvent put(String id, T newValue, long watermark, String key) throws Exception {
             prune(watermark);
             int size = 0;
             long oldestTime = newValue.time();
@@ -228,12 +231,14 @@ public final class MotifDetector implements SignalDetector {
                 Long previous = incompleteUntil.value();
                 long cutoff = oldestTime + WINDOW;
                 incompleteUntil.update(previous == null ? cutoff : Math.max(previous, cutoff));
-                if (id.equals(oldest)) {
-                    return;
+                if (!id.equals(oldest)) {
+                    state.remove(oldest);
+                    state.put(id, newValue);
                 }
-                state.remove(oldest);
+                return Coverage.issue("MOTIF_OVERFLOW", key, oldest, Math.max(0, oldestTime - WINDOW), cutoff);
             }
             state.put(id, newValue);
+            return null;
         }
 
         void prune(long timestamp) throws Exception {
@@ -292,7 +297,10 @@ public final class MotifDetector implements SignalDetector {
                     matched.inc();
                 }
             }
-            sameRole.put(leg.id, leg, context.timerService().currentWatermark());
+            KafkaEvent issue = sameRole.put(leg.id, leg, context.timerService().currentWatermark(), leg.middle());
+            if (issue != null) {
+                context.output(REPAIRS, issue);
+            }
             context.timerService().registerEventTimeTimer(cleanup(leg.at));
         }
 
@@ -328,7 +336,11 @@ public final class MotifDetector implements SignalDetector {
             }
             long cleanup = cleanup(path.time());
             if (cleanup > context.timerService().currentWatermark()) {
-                paths.put(StableIds.of(path.first.id, path.second.id), path, context.timerService().currentWatermark());
+                KafkaEvent issue = paths.put(StableIds.of(path.first.id, path.second.id), path,
+                        context.timerService().currentWatermark(), context.getCurrentKey());
+                if (issue != null) {
+                    out.collect(issue);
+                }
                 context.timerService().registerEventTimeTimer(cleanup);
             }
         }
@@ -339,7 +351,11 @@ public final class MotifDetector implements SignalDetector {
             for (Path path : paths.values()) {
                 match(path, close, truncated, out);
             }
-            closers.put(close.id, close, context.timerService().currentWatermark());
+            KafkaEvent issue = closers.put(close.id, close,
+                    context.timerService().currentWatermark(), context.getCurrentKey());
+            if (issue != null) {
+                out.collect(issue);
+            }
             context.timerService().registerEventTimeTimer(cleanup(close.at));
         }
 

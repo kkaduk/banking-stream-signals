@@ -64,18 +64,29 @@ public final class OracleGraphAnalytics {
         }
     }
 
+    public record Analysis(List<Signal> signals, float[] embedding) {}
+
     public List<Signal> analyze(Signal seed) throws SQLException {
+        return prepare(seed).signals();
+    }
+
+    public Analysis prepare(Signal seed) throws SQLException {
         if (!seed.active()) {
-            return List.of();
+            return new Analysis(List.of(), null);
         }
         GraphSample graph = store.sample(seed.subjectId(), Math.max(0, seed.eventTime() - bounds.lookbackMs()),
                 seed.eventTime(), bounds);
-        return analyze(seed, graph);
+        return prepare(seed, graph);
     }
 
     List<Signal> analyze(Signal seed, GraphSample graph) throws SQLException {
+        return prepare(seed, graph).signals();
+    }
+
+    private Analysis prepare(Signal seed, GraphSample graph) throws SQLException {
+        float[] vector = null;
         if (!seed.active()) {
-            return List.of();
+            return new Analysis(List.of(), null);
         }
         List<Signal> signals = new ArrayList<>();
         if (graph.distances().size() > 1) {
@@ -84,7 +95,12 @@ public final class OracleGraphAnalytics {
             landmarks(seed, graph, signals);
             rank(seed, graph, weights, signals);
             signals.add(labels(seed, graph, weights));
-            signals.add(embeddings(seed, graph, weights));
+            float[] embedding = structuralEmbedding(graph, weights);
+            Signal summary = embeddings(seed, graph, embedding);
+            signals.add(summary);
+            if (annEnabled && summary.features().get("localStructureNorm") > 0) {
+                vector = embedding;
+            }
         }
         for (WarmGraphDetector extension : extensions) {
             List<WarmGraphDetector.Finding> findings = extension.detect(seed, graph);
@@ -93,7 +109,7 @@ public final class OracleGraphAnalytics {
                         finding.evidence(), graph.truncated() || findings.size() > TARGET_SIGNAL_LIMIT));
             }
         }
-        return List.copyOf(signals);
+        return new Analysis(List.copyOf(signals), vector);
     }
 
     private void taint(Signal seed, GraphSample graph, WeightedGraph weights, List<Signal> signals) {
@@ -225,8 +241,7 @@ public final class OracleGraphAnalytics {
                 graph.truncated());
     }
 
-    private Signal embeddings(Signal seed, GraphSample graph, WeightedGraph weights) throws SQLException {
-        float[] vector = structuralEmbedding(graph, weights);
+    private Signal embeddings(Signal seed, GraphSample graph, float[] vector) throws SQLException {
         double norm = 0;
         for (float value : vector) {
             norm += value * value;
@@ -236,7 +251,7 @@ public final class OracleGraphAnalytics {
         features.put("localStructureNorm", Math.sqrt(norm));
         List<String> evidence = new ArrayList<>();
         if (annEnabled && norm > 0) {
-            Optional<OracleSignalStore.SimilarEntity> match = store.storeAndCompare(seed.subjectId(),
+            Optional<OracleSignalStore.SimilarEntity> match = store.compare(seed.subjectId(),
                     seed.eventTime(), vector);
             match.ifPresent(neighbor -> {
                 features.put("nearestOtherSubjectCosineDistance", neighbor.distance());

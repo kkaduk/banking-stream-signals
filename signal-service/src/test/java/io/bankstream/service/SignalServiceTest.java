@@ -13,7 +13,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 
-@SpringBootTest(properties = {"signals.kafka.enabled=false", "signals.graph.enabled=false"})
+@SpringBootTest(properties = {"signals.api.protected=false", "signals.kafka.enabled=false", "signals.graph.enabled=false"})
 class SignalServiceTest {
     @Autowired private WebApplicationContext context;
     @Autowired private MeterRegistry meters;

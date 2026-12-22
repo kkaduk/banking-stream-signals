@@ -50,7 +50,7 @@ A missing signal ID yields HTTP 404. Oracle unavailability during a read yields 
 
 1. During an online job interruption, follow raw topic lag and checkpoint state. Committed output remains readable while unfinished sink transactions are invisible to committed readers. Restore the job from recoverable state and compare the resumed watermark and new observations with the input history.
 2. During a separate Oracle projection interruption, the online job and feature reading of online signals can continue. Observe per-topic lag, retries, and written/duplicate metrics. Once service resumes, any already committed batches that are replayed converge under the same Oracle revision keys. A usable HTTP endpoint can still show stale projections until catch-up.
-3. Under load, compare Kafka partitions and Flink subtasks to find skew, then compare the four Oracle topic groups and outbox progress. Check event-time lag, wall-clock publication delay, and whether caps or timeouts changed coverage. Record each separately so checkpoint delay, delayed window finality and downstream catch-up are visible.
+3. Under load, compare Kafka partitions and Flink subtasks to find skew, then compare the seven Oracle topic groups and outbox progress. Check event-time lag, wall-clock publication delay, and whether caps or timeouts changed coverage. Record each separately so checkpoint delay, delayed window finality and downstream catch-up are visible.
 
 This scenario needs a deployed backend to exercise actual checkpoint recovery, Kafka isolation, Oracle reconnect behavior and load limits. [Physical placement and sizing](physical.md#production-deployment-boundaries) · [Telemetry and interpretation](process.md#runtime-observation)
 

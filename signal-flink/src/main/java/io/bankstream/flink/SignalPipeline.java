@@ -1,5 +1,7 @@
 package io.bankstream.flink;
 
+import io.bankstream.contracts.InputDecision;
+import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Topics;
 import io.bankstream.flink.model.KafkaEvent;
 import io.bankstream.flink.model.KafkaInput;
@@ -15,6 +17,7 @@ import java.util.Set;
 import org.apache.flink.api.common.eventtime.WatermarkGenerator;
 import org.apache.flink.api.common.eventtime.WatermarkOutput;
 import org.apache.flink.api.common.eventtime.WatermarkStrategy;
+import org.apache.flink.api.common.serialization.SimpleStringSchema;
 import org.apache.flink.configuration.ExternalizedCheckpointRetention;
 import org.apache.flink.connector.base.DeliveryGuarantee;
 import org.apache.flink.connector.kafka.sink.KafkaSink;
@@ -25,6 +28,9 @@ import org.apache.flink.streaming.api.CheckpointingMode;
 import org.apache.flink.streaming.api.datastream.DataStream;
 import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
+import org.apache.flink.streaming.api.functions.ProcessFunction;
+import org.apache.flink.util.Collector;
+import org.apache.flink.util.OutputTag;
 import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.apache.kafka.clients.producer.ProducerRecord;
 
@@ -42,18 +48,41 @@ public final class SignalPipeline {
         environment.getCheckpointConfig().setExternalizedCheckpointRetention(
                 ExternalizedCheckpointRetention.RETAIN_ON_CANCELLATION);
         wire(environment, options);
-        environment.execute("bankstream-transaction-signals");
+        environment.execute("bankstream-transaction-signals" + suffix(options));
     }
 
     public static void wire(StreamExecutionEnvironment environment, FlinkOptions options) {
         Properties consumer = new Properties();
         consumer.putAll(options.kafkaProperties());
         consumer.setProperty("isolation.level", "read_committed");
+        environment.setRestartStrategy(org.apache.flink.api.common.restartstrategy.RestartStrategies
+                .fixedDelayRestart(Integer.MAX_VALUE, 10000));
+        DataStream<KafkaEvent> output;
+        if ("detectors".equals(options.mode())) {
+            output = fromDecisions(environment, options, consumer);
+        } else {
+            output = fromRaw(environment, options, consumer);
+        }
+        publish(output, options);
+    }
+
+    private static String suffix(FlinkOptions options) {
+        return "detectors".equals(options.mode())
+                ? "-" + String.join("-", options.enabledDetectors().stream().sorted().toList()) : "";
+    }
+
+    private static OffsetsInitializer offsets(FlinkOptions options) {
+        return OffsetsInitializer.committedOffsets(options.strictOffsets()
+                ? OffsetResetStrategy.NONE : OffsetResetStrategy.EARLIEST);
+    }
+
+    private static DataStream<KafkaEvent> fromRaw(StreamExecutionEnvironment environment, FlinkOptions options,
+                                                  Properties consumer) {
         KafkaSource<KafkaInput> source = KafkaSource.<KafkaInput>builder()
                 .setBootstrapServers(options.brokers())
                 .setGroupId(options.consumerGroup())
                 .setTopics(Topics.RAW)
-                .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
+                .setStartingOffsets(offsets(options))
                 .setDeserializer(new KafkaTransactionReader())
                 .setProperties(consumer)
                 .build();
@@ -68,10 +97,56 @@ public final class SignalPipeline {
                 .name("Canonical transaction lifecycle").uid("canonical-lifecycle-v1");
 
         DataStream<KafkaEvent> output = canonical.getSideOutput(CanonicalLifecycle.OUTPUT);
+        if ("intake".equals(options.mode())) {
+            return output;
+        }
+        return detect(canonical, options, output);
+    }
+
+    private static final OutputTag<KafkaEvent> LATE = new OutputTag<>("split-late") {};
+
+    private static DataStream<KafkaEvent> fromDecisions(StreamExecutionEnvironment environment, FlinkOptions options,
+                                                        Properties consumer) {
+        KafkaSource<String> source = KafkaSource.<String>builder()
+                .setBootstrapServers(options.brokers()).setGroupId(options.consumerGroup() + suffix(options))
+                .setTopics(Topics.DECISIONS).setStartingOffsets(offsets(options))
+                .setValueOnlyDeserializer(new SimpleStringSchema()).setProperties(consumer).build();
+        var accepted = environment.fromSource(source, WatermarkStrategy.noWatermarks(), "Committed decisions")
+                .uid("decisions-source-v1")
+                .map(payload -> Json.read(payload, InputDecision.class))
+                .filter(row -> "ACCEPTED".equals(row.outcome()))
+                .map(row -> {
+                    ResolvedTransaction tx = new ResolvedTransaction(row.transaction());
+                    tx.firstPosted = row.firstPosted();
+                    return tx;
+                })
+                .assignTimestampsAndWatermarks(WatermarkStrategy
+                        .<ResolvedTransaction>forBoundedOutOfOrderness(options.outOfOrderness())
+                        .withIdleness(options.idleTimeout()).withTimestampAssigner((tx, ignored) -> tx.eventTime))
+                .process(new ProcessFunction<ResolvedTransaction, ResolvedTransaction>() {
+                    @Override public void processElement(ResolvedTransaction tx, Context ctx,
+                                                           Collector<ResolvedTransaction> out) {
+                        if (tx.eventTime <= ctx.timerService().currentWatermark()) {
+                            ctx.output(LATE, Coverage.issue("SPLIT_LATE", tx.sender(), tx.transactionId,
+                                    tx.eventTime, tx.eventTime));
+                        } else {
+                            out.collect(tx);
+                        }
+                    }
+                }).uid("decision-eligibility-v1");
+        return detect(accepted, options, accepted.getSideOutput(LATE));
+    }
+
+    private static DataStream<KafkaEvent> detect(DataStream<ResolvedTransaction> canonical, FlinkOptions options,
+                                                  DataStream<KafkaEvent> output) {
         for (SignalDetector detector : detectors(options.enabledDetectors())) {
             output = output.union(detector.attach(canonical, options));
         }
 
+        return output;
+    }
+
+    private static void publish(DataStream<KafkaEvent> output, FlinkOptions options) {
         Properties producer = new Properties();
         producer.putAll(options.kafkaProperties());
         producer.setProperty("transaction.timeout.ms", Long.toString(options.transactionTimeout().toMillis()));
@@ -83,7 +158,7 @@ public final class SignalPipeline {
                 .setBootstrapServers(options.brokers())
                 .setKafkaProducerConfig(producer)
                 .setDeliveryGuarantee(DeliveryGuarantee.EXACTLY_ONCE)
-                .setTransactionalIdPrefix(options.transactionPrefix())
+                .setTransactionalIdPrefix(options.transactionPrefix() + suffix(options))
                 .setRecordSerializer((event, context, timestamp) -> new ProducerRecord<>(
                         event.topic, event.key.getBytes(StandardCharsets.UTF_8), event.value.getBytes(StandardCharsets.UTF_8)))
                 .build();
@@ -111,7 +186,7 @@ public final class SignalPipeline {
         }).withTimestampAssigner((input, ignored) -> input.transaction == null ? 0L : input.transaction.eventTime);
     }
 
-    private static List<SignalDetector> detectors(Set<String> enabled) {
+    static List<SignalDetector> detectors(Set<String> enabled) {
         List<SignalDetector> result = new ArrayList<>();
         Set<String> names = new HashSet<>();
         ServiceLoader.load(SignalDetector.class).forEach(detector -> {

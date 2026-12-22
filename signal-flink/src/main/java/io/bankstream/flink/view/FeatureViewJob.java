@@ -27,6 +27,8 @@ public final class FeatureViewJob {
         long flushMillis = Long.parseLong(System.getenv().getOrDefault("FEATURE_FLUSH_MS", "100"));
 
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.setRestartStrategy(org.apache.flink.api.common.restartstrategy.RestartStrategies
+                .fixedDelayRestart(Integer.MAX_VALUE, 10000));
         env.setParallelism(options.parallelism());
         env.setStateBackend(new EmbeddedRocksDBStateBackend(true));
         env.enableCheckpointing(options.checkpointInterval().toMillis(), CheckpointingMode.EXACTLY_ONCE);
@@ -50,7 +52,7 @@ public final class FeatureViewJob {
                 .setBootstrapServers(options.brokers())
                 .setGroupId(options.consumerGroup() + "-features")
                 .setTopics(Topics.SIGNALS, Topics.GRAPH_SIGNALS)
-                .setStartingOffsets(OffsetsInitializer.committedOffsets(OffsetResetStrategy.EARLIEST))
+                .setStartingOffsets(OffsetsInitializer.committedOffsets(options.strictOffsets() ? OffsetResetStrategy.NONE : OffsetResetStrategy.EARLIEST))
                 .setValueOnlyDeserializer(new SimpleStringSchema())
                 .setProperties(consumer)
                 .build();
@@ -64,7 +66,7 @@ public final class FeatureViewJob {
                 .setDeliveryGuarantee(DeliveryGuarantee.EXACTLY_ONCE)
                 .setTransactionalIdPrefix(options.transactionPrefix() + "-features")
                 .setRecordSerializer((update, context, timestamp) -> new ProducerRecord<>(
-                        Topics.FEATURES, update.subjectId.getBytes(StandardCharsets.UTF_8),
+                        update.repair ? Topics.REPAIRS : Topics.FEATURES, update.subjectId.getBytes(StandardCharsets.UTF_8),
                         update.payload.getBytes(StandardCharsets.UTF_8)))
                 .build();
 

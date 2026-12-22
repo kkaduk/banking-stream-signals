@@ -3,6 +3,8 @@ package io.bankstream.flink;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.bankstream.contracts.CoverageIssue;
+import io.bankstream.contracts.InputDecision;
 import io.bankstream.contracts.GraphEdge;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
@@ -35,7 +37,9 @@ class LifecycleAndDetectorIT {
                 observation("d", 1, start + 1_000, "a", "sink", "DECLINED", null),
                 observation("first", 1, start + 3_000, "a", "sink", "POSTED", "device"),
                 observation("first", 1, start + 3_000, "a", "sink", "POSTED", "device"),
+                observation("first", 1, start + 3_000, "a", "other", "POSTED", "device"),
                 observation("second", 1, start + 2_000, "b", "sink", "POSTED", null),
+                observation("fourth", 1, start + 4_000, "a", "new", "POSTED", null),
                 observation("third", 1, start + 5_000, "c", "sink", "POSTED", null),
                 observation("first", 2, start + 6_000, "a", "sink", "REVERSED", null));
 
@@ -46,7 +50,7 @@ class LifecycleAndDetectorIT {
                 .keyBy(event -> event.transaction.transactionId)
                 .process(new CanonicalLifecycle(Duration.ofHours(1)));
         DataStream<KafkaEvent> output = canonical.getSideOutput(CanonicalLifecycle.OUTPUT);
-        FlinkOptions options = FlinkOptions.parse(new String[]{"--dsu-shards", "1"});
+        FlinkOptions options = FlinkOptions.parse(new String[]{"--dsu-shards", "1", "--adjacency-limit", "1"});
         for (SignalDetector detector : ServiceLoader.load(SignalDetector.class)) {
             output = output.union(detector.attach(canonical, options));
         }
@@ -57,7 +61,16 @@ class LifecycleAndDetectorIT {
                 received.add(records.next());
             }
         }
-        assertEquals(5, received.stream().filter(event -> Topics.TRANSACTIONS.equals(event.topic)).count());
+        assertEquals(6, received.stream().filter(event -> Topics.TRANSACTIONS.equals(event.topic)).count());
+        List<InputDecision> decisions = received.stream().filter(event -> Topics.DECISIONS.equals(event.topic))
+                .map(event -> Json.read(event.value, InputDecision.class)).toList();
+        assertEquals(input.size(), decisions.size());
+        assertEquals(4, decisions.stream().filter(InputDecision::firstPosted).count());
+        assertEquals(1, decisions.stream().filter(row -> "DUPLICATE".equals(row.outcome())).count());
+        assertEquals(1, decisions.stream().filter(row -> "CONFLICT".equals(row.outcome())).count());
+        var repairs = received.stream().filter(event -> Topics.REPAIRS.equals(event.topic))
+                .map(event -> Json.read(event.value, CoverageIssue.class).reason()).toList();
+        assertTrue(repairs.containsAll(List.of("CORRECTION", "CONFLICT", "ADJACENCY_OVERFLOW")), repairs::toString);
         List<GraphEdge> firstEdges = received.stream()
                 .filter(event -> Topics.EDGES.equals(event.topic))
                 .map(event -> Json.read(event.value, GraphEdge.class))
@@ -78,6 +91,25 @@ class LifecycleAndDetectorIT {
         Signal fanIn = online.stream().filter(signal -> "FAN_IN".equals(signal.algorithm())).findFirst().orElseThrow();
         assertEquals("INCOMING:PLN", fanIn.scope());
         assertEquals(3.0, fanIn.features().get("distinct_counterparties_5m"));
+    }
+
+    @Test
+    void restatesThePaneAndWithdrawsFanInAfterReversal() throws Exception {
+        var scope = new CorrectionReplay.Scope("ACCOUNT:sink", "FAN_IN", "INCOMING:PLN", 1, 300001, 3, 0);
+        var transactions = List.of("a", "b", "c").stream()
+                .map(id -> observation(id, 1, 1000, id, "sink", "POSTED", null).transaction.original()).toList();
+        var options = FlinkOptions.parse(new String[0]);
+        var first = CorrectionReplay.run(scope, transactions, List.of(), options);
+        assertEquals(1, first.size());
+        var history = new ArrayList<>(transactions);
+        history.add(observation("a", 2, 2000, "a", "sink", "REVERSED", null).transaction.original());
+        var corrected = new CorrectionReplay.Scope("ACCOUNT:sink", "FAN_IN", "INCOMING:PLN", 1, 300001, 4, 1);
+        var changes = CorrectionReplay.run(corrected, history, first, options);
+        assertEquals(1, changes.size());
+        assertEquals(first.get(0).signalId(), changes.get(0).signalId());
+        assertEquals(2, changes.get(0).revision());
+        assertTrue(changes.stream().noneMatch(Signal::active));
+        assertTrue(CorrectionReplay.compare(corrected, changes, java.util.Map.of()).isEmpty());
     }
 
     private static KafkaInput observation(String txn, long revision, long time, String source, String target,

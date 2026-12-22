@@ -4,9 +4,9 @@ Banking Stream Signals turns transaction lifecycle events into detector observat
 
 For transaction monitoring teams and sponsors, the [business overview](business-overview.md) explains what the system delivers, how to interpret a finding, and how to verify business fit.
 
-For capacity calculations, failure scenarios, signal reconciliation and proposed production changes, see the [enterprise review](enterprise.md). The [customer model](../../signal-oracle/customer-profile.md) adds SQL-only transaction attribution and current customer views. The [dashboard field guide](../../signal-demo/docs/field-guide.md) follows the corresponding observations through the UI.
+For the current rollout and migration steps, read the [delivery and recovery runbook](operations.md). For capacity calculations, failure scenarios and signal reconciliation, see the [enterprise review](enterprise.md). The [customer model](../../signal-oracle/customer-profile.md) adds SQL-only transaction attribution and current customer views. The [dashboard field guide](../../signal-demo/docs/field-guide.md) follows the corresponding observations through the UI.
 
-The architecture uses Philippe Kruchten's **4+1 view model**. The four views describe responsibilities, runtime behavior, source organization, and deployment. The scenarios show how those views work together under normal processing and failure. This is a description of the current backend implementation. [Kruchten's 4+1 architecture paper](https://arxiv.org/abs/2006.04975)
+The architecture uses Philippe Kruchten's **4+1 view model**. The four views describe responsibilities, runtime behavior, source organization, and deployment. The scenarios show how those views work together under normal processing and failure. The original views describe the combined deployment. The operations guide covers split deployments and recovery controls. [Kruchten's 4+1 architecture paper](https://arxiv.org/abs/2006.04975)
 
 | View | Question it answers | Primary readers |
 | --- | --- | --- |
@@ -18,14 +18,14 @@ The architecture uses Philippe Kruchten's **4+1 view model**. The four views des
 
 ## Class catalogs
 
-The catalogs cover all 69 named production classes, interfaces, and records in the four backend modules, including named nested types. They give a source link, responsibility, and direct relationships for each type. Anonymous framework adapters are described where they are created. The [development view](development.md#verification-and-test-classes) describes the nine backend test classes.
+The module catalogs describe the original class relationships. These additional entry points cover the delivery and recovery changes.
 
-| Module | Catalog | Types |
-| --- | --- | ---: |
-| `signal-contracts` | [Wire contracts, validation and topic names](classes-contracts.md) | 7 |
-| `signal-flink` | [Flink jobs, detector providers, operators and state](classes-flink.md) | 37 |
-| `signal-oracle` | [Oracle store, graph analysis, state and extensions](classes-oracle.md) | 14 |
-| `signal-service` | [Spring configuration, consumers, graph worker and API](classes-service.md) | 11 |
+| Module catalog | Delivery and recovery types |
+| --- | --- |
+| [Contracts](classes-contracts.md) | [InputDecision](../../signal-contracts/src/main/java/io/bankstream/contracts/InputDecision.java) records lifecycle outcomes. [CoverageIssue](../../signal-contracts/src/main/java/io/bankstream/contracts/CoverageIssue.java) identifies affected intervals. |
+| [Flink](classes-flink.md) | [Coverage](../../signal-flink/src/main/java/io/bankstream/flink/Coverage.java) keys repair records. [CorrectionReplay](../../signal-flink/src/main/java/io/bankstream/flink/CorrectionReplay.java) restates a bounded set. |
+| [Oracle](classes-oracle.md) | [ProjectionStore](../../signal-oracle/src/main/java/io/bankstream/oracle/ProjectionStore.java) stages partition slices. [SignalAudit](../../signal-oracle/src/main/java/io/bankstream/oracle/SignalAudit.java) verifies deliveries. [GraphQueue](../../signal-oracle/src/main/java/io/bankstream/oracle/GraphQueue.java) manages leases and staging. |
+| [Service](classes-service.md) | [SourceInventory](../../signal-service/src/main/java/io/bankstream/service/SourceInventory.java) binds topic identities. [SignalAuditor](../../signal-service/src/main/java/io/bankstream/service/SignalAuditor.java) reads committed ranges. [InvestigationAccess](../../signal-service/src/main/java/io/bankstream/service/InvestigationAccess.java) enforces lookup grants. |
 
 ## Scope and evidence
 

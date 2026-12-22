@@ -20,3 +20,27 @@ groups:
         for: 5m
         annotations:
           summary: Oracle projection batch p99 exceeds two seconds in {{ $labels.topic }}
+      - alert: SignalVerificationStalled
+        expr: time() - bank_signals_audit_scan_epoch > 180
+        for: 2m
+        annotations:
+          summary: The independent committed reader has stopped completing scans
+      - alert: SignalVerificationBehind
+        expr: bank_signals_audit_offsets_remaining > 0
+        for: 10m
+        annotations:
+          summary: Committed records remain unverified. Check retention and the last verified range
+      - alert: SignalCoverageExceptions
+        expr: bank_signals_repair_open > 0
+        for: 5m
+        annotations:
+          summary: Review open source, detector or delivery exceptions in bs_open_repair_v
+      - alert: SignalGraphLeaseExpired
+        expr: increase(bank_signals_graph_fenced_total[5m]) > 0
+        annotations:
+          summary: Graph claims expired or were superseded during processing
+      - alert: SignalGraphEdgesBehind
+        expr: increase(bank_signals_graph_barrier_waits_total[5m]) > 0 and increase(bank_signals_graph_seeds_staged_total[5m]) == 0
+        for: 5m
+        annotations:
+          summary: A graph worker is waiting for edge projection or quarantine resolution

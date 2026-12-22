@@ -5,15 +5,54 @@ info:
   description: Bounded read-only operations for investigators, evaluators and agent adapters.
 servers:
   - url: /
+security:
+  - investigator: []
 paths:
+  /api/v1/customers/{customerId}/profile:
+    get:
+      operationId: getCustomerProfile
+      description: Current customer counts and freshness without instrument IDs or evidence.
+      parameters:
+        - $ref: '#/components/parameters/Purpose'
+        - name: customerId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1, maxLength: 160}
+      responses:
+        '403':
+          description: Client certificate, purpose or active resource grant missing
+        '200':
+          description: Current instruments and most recent 24-hour features
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [customerId, status, asOfMs, accounts, cards, activeFeatures, latestSignalMs]
+                properties:
+                  customerId: {type: string}
+                  status: {type: string}
+                  asOfMs: {type: integer, format: int64}
+                  accounts: {type: integer, format: int64}
+                  cards: {type: integer, format: int64}
+                  activeFeatures: {type: integer, format: int64}
+                  latestSignalMs: {type: [integer, 'null'], format: int64}
+        '400':
+          $ref: '#/components/responses/Invalid'
+        '404':
+          description: Unknown customer
+        '503':
+          $ref: '#/components/responses/Unavailable'
   /api/v1/entities/{subjectId}/features:
     get:
       operationId: getEntityFeatures
       description: Returns recent feature observations by detector for a typed subject.
       parameters:
+        - $ref: '#/components/parameters/Purpose'
         - $ref: '#/components/parameters/Subject'
         - $ref: '#/components/parameters/Limit'
       responses:
+        '403':
+          description: Client certificate, purpose or active resource grant missing
         '200':
           $ref: '#/components/responses/Signals'
         '400':
@@ -24,9 +63,12 @@ paths:
     get:
       operationId: listEntitySignals
       parameters:
+        - $ref: '#/components/parameters/Purpose'
         - $ref: '#/components/parameters/Subject'
         - $ref: '#/components/parameters/Limit'
       responses:
+        '403':
+          description: Client certificate, purpose or active resource grant missing
         '200':
           $ref: '#/components/responses/Signals'
         '400':
@@ -37,6 +79,7 @@ paths:
     get:
       operationId: getSignal
       parameters:
+        - $ref: '#/components/parameters/Purpose'
         - name: signalId
           in: path
           required: true
@@ -45,6 +88,8 @@ paths:
             minLength: 1
             maxLength: 256
       responses:
+        '403':
+          description: Client certificate, purpose or active resource grant missing
         '200':
           description: The latest stored revision of the signal
           content:
@@ -62,6 +107,7 @@ paths:
       operationId: getEntityNeighborhood
       description: Returns retained active edge observations within a window of at most seven days.
       parameters:
+        - $ref: '#/components/parameters/Purpose'
         - $ref: '#/components/parameters/Subject'
         - $ref: '#/components/parameters/Limit'
         - name: from
@@ -78,6 +124,8 @@ paths:
             type: integer
             format: int64
       responses:
+        '403':
+          description: Client certificate, purpose or active resource grant missing
         '200':
           description: Bounded neighboring edges
           content:
@@ -99,7 +147,15 @@ paths:
         '503':
           $ref: '#/components/responses/Unavailable'
 components:
+  securitySchemes:
+    investigator:
+      type: mutualTLS
   parameters:
+    Purpose:
+      in: header
+      name: X-Investigation-Purpose
+      required: true
+      schema: {type: string, pattern: '^[A-Z][A-Z0-9_]{0,39}$'}
     Subject:
       name: subjectId
       in: path

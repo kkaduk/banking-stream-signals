@@ -35,6 +35,12 @@ final class SignalQueryController {
         this.store = store;
     }
 
+    @GetMapping("/customers/{customerId}/profile")
+    ResponseEntity<OracleSignalStore.CustomerProfile> profile(@PathVariable("customerId") String id)
+            throws SQLException {
+        return ResponseEntity.of(store.customerProfile(identifier(id, 160)));
+    }
+
     @GetMapping("/entities/{subjectId}/features")
     List<Signal> features(@PathVariable("subjectId") String subjectId,
                           @RequestParam(name = "limit", defaultValue = "50") int limit) throws SQLException {

@@ -1,6 +1,7 @@
 package io.bankstream.flink.view;
 
 import io.bankstream.contracts.FeatureVector;
+import io.bankstream.flink.Coverage;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,7 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
     private final long flushMillis;
     private transient MapState<String, Update> latest;
     private transient ValueState<Long> pendingFlush;
+    private transient ValueState<Long> lastAsOf;
     private transient ValueState<Long> sequence;
     private transient ValueState<Boolean> truncated;
     private transient Counter ignored;
@@ -51,6 +53,7 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
                 new MapStateDescriptor<>("latest-signal-by-family", String.class, Update.class);
         byFamily.enableTimeToLive(ttl);
         latest = getRuntimeContext().getMapState(byFamily);
+        lastAsOf = getRuntimeContext().getState(new ValueStateDescriptor<>("feature-as-of", Long.class));
         pendingFlush = getRuntimeContext().getState(new ValueStateDescriptor<>("feature-flush", Long.class));
         ValueStateDescriptor<Long> revision = new ValueStateDescriptor<>("feature-sequence", Long.class);
         revision.enableTimeToLive(ttl);
@@ -73,11 +76,18 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
         if (current == null && familyCount() >= MAX_FAMILIES) {
             truncated.update(true);
             capped.inc();
+            out.collect(Update.repair("FEATURE_FAMILY_LIMIT", incoming));
         } else {
+            incoming.expiresAt = context.timerService().currentProcessingTime() + retention;
             latest.put(incoming.family, incoming);
+            lastAsOf.update(incoming.eventTime);
         }
-        if (pendingFlush.value() == null) {
-            long at = context.timerService().currentProcessingTime() + flushMillis;
+        long at = context.timerService().currentProcessingTime() + flushMillis;
+        Long scheduled = pendingFlush.value();
+        if (scheduled == null || at < scheduled) {
+            if (scheduled != null) {
+                context.timerService().deleteProcessingTimeTimer(scheduled);
+            }
             pendingFlush.update(at);
             context.timerService().registerProcessingTimeTimer(at);
         }
@@ -87,17 +97,37 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
     public void onTimer(long timestamp, OnTimerContext context, Collector<Update> out) throws Exception {
         pendingFlush.clear();
         List<Update> candidates = new ArrayList<>();
+        long now = context.timerService().currentProcessingTime();
+        long nextExpiry = Long.MAX_VALUE;
         long asOf = 0;
+        List<String> expired = new ArrayList<>();
         for (Update entry : latest.values()) {
+            if (entry.expiresAt != 0 && entry.expiresAt <= now) {
+                expired.add(entry.family);
+                continue;
+            }
+            nextExpiry = Math.min(nextExpiry, entry.expiresAt == 0 ? now + retention : entry.expiresAt);
             asOf = Math.max(asOf, entry.eventTime);
             if (entry.active) {
                 candidates.add(entry);
             }
         }
-        if (asOf == 0) {
-            return;
+        for (String family : expired) {
+            latest.remove(family);
         }
-        long now = context.timerService().currentProcessingTime();
+        if (asOf == 0) {
+            Long prior = lastAsOf.value();
+            if (prior == null) {
+                return;
+            }
+            asOf = prior;
+            lastAsOf.clear();
+            truncated.clear();
+        } else {
+            lastAsOf.update(asOf);
+            pendingFlush.update(nextExpiry);
+            context.timerService().registerProcessingTimeTimer(nextExpiry);
+        }
         Long previous = sequence.value();
         long revision = previous == null ? now : Math.max(now, previous + 1);
         candidates.sort(Comparator.comparingLong((Update entry) -> entry.eventTime).reversed()
@@ -106,6 +136,7 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
         int remaining = VECTOR_SIGNAL_BYTES;
         for (Update entry : candidates) {
             if (entry.payloadBytes > remaining) {
+                out.collect(Update.repair("FEATURE_SIZE_LIMIT", entry));
                 break;
             }
             active.put(entry.family, Json.read(entry.payload, Signal.class));
@@ -138,7 +169,11 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
             return false;
         }
         int byTime = Long.compare(incoming.eventTime, current.eventTime);
-        return byTime > 0 || (byTime == 0 && incoming.signalId.compareTo(current.signalId) > 0);
+        if (byTime != 0) {
+            return byTime > 0;
+        }
+        return incoming.revision > current.revision || (incoming.revision == current.revision
+                && incoming.signalId.compareTo(current.signalId) < 0);
     }
 
     static final class Decode extends RichFlatMapFunction<String, Update> {
@@ -178,6 +213,15 @@ final class FeatureView extends KeyedProcessFunction<String, FeatureView.Update,
         public long revision;
         public boolean active;
         public int payloadBytes;
+        public long expiresAt;
+        public boolean repair;
+
+        static Update repair(String reason, Update source) {
+            var issue = Coverage.issue(reason, source.subjectId, source.signalId, source.eventTime, source.eventTime);
+            var result = new Update(issue.key, issue.value);
+            result.repair = true;
+            return result;
+        }
 
         public Update() {}
 

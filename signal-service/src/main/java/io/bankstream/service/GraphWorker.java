@@ -3,19 +3,27 @@ package io.bankstream.service;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
+import io.bankstream.oracle.GraphQueue.Claim;
+import io.bankstream.oracle.GraphQueue;
 import io.bankstream.oracle.OracleGraphAnalytics;
 import io.bankstream.oracle.OracleSignalStore;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import jakarta.annotation.PreDestroy;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -28,7 +36,13 @@ final class GraphWorker {
     private static final Logger LOG = LogManager.getLogger(GraphWorker.class);
 
     private final GraphSettings settings;
-    private final OracleSignalStore store;
+    private final GraphQueue queue;
+    private final KafkaConsumer<String, String> edgeOffsets;
+    private final Counter barrierWaits;
+    private final Counter expired;
+    private List<Claim> pending = List.of();
+    private Map<Integer, Long> barrier;
+    private long started;
     private final OracleGraphAnalytics analytics;
     private final KafkaProducer<String, String> producer;
     private final MeterRegistry meters;
@@ -38,10 +52,16 @@ final class GraphWorker {
     private final Counter outputBacklog;
     private final Counter failures;
 
-    GraphWorker(GraphSettings settings, OracleSignalStore store, KafkaProducer<String, String> producer,
+    GraphWorker(GraphSettings settings, KafkaSettings kafka, OracleSignalStore store, KafkaProducer<String, String> producer,
                 MeterRegistry meters) {
         this.settings = settings;
-        this.store = store;
+        queue = new GraphQueue(store, settings.lease().toMillis());
+        var properties = kafka.consumerProperties("graph-barrier");
+        // Include pending Kafka transactions so an unfinished sink commit cannot hide a prior edge.
+        properties.put("isolation.level", "read_uncommitted");
+        edgeOffsets = new KafkaConsumer<>(properties);
+        barrierWaits = meters.counter("bank.signals.graph.barrier.waits");
+        expired = meters.counter("bank.signals.graph.fenced");
         this.analytics = new OracleGraphAnalytics(store, settings.maxHops(), settings.maxVertices(),
                 settings.maxNeighbors(), settings.rounds(), settings.lookback().toMillis(), settings.annEnabled());
         this.producer = producer;
@@ -53,8 +73,13 @@ final class GraphWorker {
         failures = meters.counter("bank.signals.graph.retries");
     }
 
+    @PreDestroy
+    synchronized void close() {
+        edgeOffsets.close(Duration.ofSeconds(2));
+    }
+
     @Scheduled(fixedDelayString = "${signals.graph.poll-delay}")
-    void runOnce() {
+    synchronized void runOnce() {
         try {
             if (publishOutbox()) {
                 // Drain output backlog before creating another batch of graph work.
@@ -72,33 +97,63 @@ final class GraphWorker {
     }
 
     private void evaluateSeeds() throws SQLException {
-        int perAlgorithm = settings.batchSize() / settings.seedAlgorithms().size();
-        for (String algorithm : settings.seedAlgorithms()) {
-            for (Signal seed : store.pendingSeeds(algorithm, settings.settleDelay().toMillis(), perAlgorithm)) {
-                Timer.Sample sample = Timer.start(meters);
-                try {
-                    if (store.stageSeedOutputs(seed, analytics.analyze(seed))) {
-                        seedsStaged.increment();
-                    }
-                } finally {
-                    sample.stop(analysisTime);
+        if (!pending.isEmpty() && System.nanoTime() - started >= settings.lease().toNanos()) {
+            pending = List.of();
+            expired.increment();
+        }
+        if (pending.isEmpty()) {
+            int perAlgorithm = settings.batchSize() / settings.seedAlgorithms().size();
+            List<Claim> batch = new ArrayList<>();
+            started = System.nanoTime();
+            for (String algorithm : settings.seedAlgorithms()) {
+                batch.addAll(queue.seeds(algorithm, settings.settleDelay().toMillis(), perAlgorithm));
+            }
+            if (batch.isEmpty()) {
+                return;
+            }
+            List<TopicPartition> partitions = edgeOffsets.partitionsFor(Topics.EDGES).stream()
+                    .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
+            barrier = edgeOffsets.endOffsets(partitions).entrySet().stream()
+                    .collect(Collectors.toMap(e -> e.getKey().partition(), Map.Entry::getValue));
+            pending = batch;
+        }
+        if (!queue.covers(barrier)) {
+            barrierWaits.increment();
+            return;
+        }
+        List<Claim> batch = pending;
+        pending = List.of();
+        for (Claim claim : batch) {
+            Timer.Sample sample = Timer.start(meters);
+            try {
+                if (queue.stage(claim, analytics.prepare(claim.signal()), barrier)) {
+                    seedsStaged.increment();
+                } else {
+                    expired.increment();
                 }
+            } catch (SQLException | RuntimeException failure) {
+                failures.increment();
+                LOG.warn("Seed will be retried after lease expiry failure={}", failure.getClass().getSimpleName());
+            } finally {
+                sample.stop(analysisTime);
             }
         }
     }
 
     private boolean publishOutbox() throws Exception {
-        List<Signal> outputs = store.pendingGraphOutputs(settings.outputBatchSize());
+        List<Claim> outputs = queue.outbox(settings.outputBatchSize());
         List<Future<RecordMetadata>> deliveries = new ArrayList<>(outputs.size());
-        for (Signal output : outputs) {
+        for (Claim claim : outputs) {
+            Signal output = claim.signal();
             deliveries.add(producer.send(new ProducerRecord<>(Topics.GRAPH_SIGNALS, output.signalId(),
                     Json.write(output))));
         }
         for (int index = 0; index < outputs.size(); index++) {
             deliveries.get(index).get(20, TimeUnit.SECONDS);
-            Signal output = outputs.get(index);
-            if (store.markGraphOutputPublished(output.signalId(), output.revision())) {
+            if (queue.published(outputs.get(index))) {
                 outputPublished.increment();
+            } else {
+                expired.increment();
             }
         }
         return outputs.size() == settings.outputBatchSize();

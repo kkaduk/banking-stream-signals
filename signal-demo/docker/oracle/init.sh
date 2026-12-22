@@ -58,6 +58,7 @@ SQL
         -e 's/^CREATE INDEX /CREATE INDEX IF NOT EXISTS /' \
         -e 's/^CREATE PROPERTY GRAPH /CREATE PROPERTY GRAPH IF NOT EXISTS /' \
         "$script_dir/sql/schema.sql" >> "$ddl"
+    cat "$script_dir/sql/delivery.sql" >> "$ddl"
     cat "$script_dir/sql/customer-profile.sql" >> "$ddl"
     cat >> "$ddl" <<'SQL'
 SELECT COUNT(*) AS profile_probe FROM bs_customer_profile_v WHERE 1 = 0;

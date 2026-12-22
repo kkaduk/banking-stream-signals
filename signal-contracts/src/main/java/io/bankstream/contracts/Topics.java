@@ -1,6 +1,8 @@
 package io.bankstream.contracts;
 
 public final class Topics {
+    public static final String DECISIONS = "transactions.decisions.v1";
+    public static final String REPAIRS = "signals.repair.v1";
     public static final String RAW = "transactions.raw.v1";
     public static final String TRANSACTIONS = "transactions.canonical.v1";
     public static final String EDGES = "graph.edges.v1";

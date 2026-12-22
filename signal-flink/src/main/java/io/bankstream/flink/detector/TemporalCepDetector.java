@@ -1,5 +1,6 @@
 package io.bankstream.flink.detector;
 
+import io.bankstream.flink.Coverage;
 import io.bankstream.flink.FlinkOptions;
 import io.bankstream.flink.SignalDetector;
 import io.bankstream.flink.SignalOutput;
@@ -67,6 +68,8 @@ public final class TemporalCepDetector implements SignalDetector {
             Integer count = size.value();
             if (count != null && count >= limit) {
                 dropped.inc();
+                out.collect(Coverage.issue("CEP_OVERFLOW", context.getCurrentKey(), transaction.transactionId,
+                        Math.max(0, transaction.eventTime - WITHIN), transaction.eventTime + WITHIN));
                 Long previous = cappedUntil.value();
                 long expiry = transaction.eventTime + WITHIN;
                 cappedUntil.update(previous == null ? expiry : Math.max(previous, expiry));

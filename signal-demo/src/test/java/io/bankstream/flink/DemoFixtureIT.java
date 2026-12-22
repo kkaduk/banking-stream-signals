@@ -66,6 +66,7 @@ class DemoFixtureIT {
                                 incoming.revision() > earlier.revision() ? incoming : earlier);
                     }
                     case Topics.TRANSACTIONS -> canonicalCount++;
+                    case Topics.DECISIONS, Topics.REPAIRS -> { }
                     default -> throw new AssertionError("Unexpected demo output topic: " + record.topic);
                 }
             }

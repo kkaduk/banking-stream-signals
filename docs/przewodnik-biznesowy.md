@@ -2,7 +2,7 @@
 
 Banking Stream Signals • Przewodnik biznesowy po 14 mechanizmach analizy transakcji
 
-Wersja kodu `07b5cca`. Opis dotyczy ustawień domyślnych aplikacji, z osobnym wskazaniem różnic w demonstracji. Przykłady liczbowe pokazują działanie reguł. Scenariusze wydajnościowe służą do planowania testów.
+Opis dotyczy ustawień domyślnych aplikacji, z osobnym wskazaniem różnic w demonstracji. Przykłady liczbowe pokazują działanie reguł. Scenariusze wydajnościowe służą do planowania testów.
 
 **Spis treści**
 
@@ -85,7 +85,7 @@ Kod · [Signal.java](../signal-contracts/src/main/java/io/bankstream/contracts/S
 
 ### Co trafia do analizy
 
-1. Oracle zapisuje sygnał. Moduł domyślnie odczekuje co najmniej 10 s od aktualizacji rekordu, aby dać czas na zapis relacji. Między zakończeniem cyklu a następnym uruchomieniem mijają 2 s. Opóźnienie nie daje gwarancji kompletności danych.
+1. Oracle zapisuje sygnał. Moduł domyślnie odczekuje co najmniej 10 s od aktualizacji rekordu, aby dać czas na zapis relacji. Między zakończeniem cyklu a następnym uruchomieniem mijają 2 s. Następnie zapisuje graniczne pozycje strumienia relacji. Czeka, aż Oracle osiągnie je na każdej partycji i znikną otwarte błędy zapisu relacji. Późniejsze korekty mogą zmienić obraz grafu.
 2. Dla aktywnego sygnału moduł pobiera aktualnie aktywne relacje z ostatnich 24 h do czasu sygnału włącznie. Przelew można śledzić od nadawcy do odbiorcy. Powiązanie np. z kartą można przejść w obie strony.
 3. Moduł przegląda kolejne poziomy sieci. Domyślnie sprawdza do 2 kroków, 128 węzłów łącznie ze startowym i 32 najnowsze obserwacje na rozwijany węzeł. Powtórzone płatności do tego samego odbiorcy zużywają kilka miejsc.
 4. Jeśli oprócz punktu startowego znaleziono przynajmniej jeden węzeł, powstaje pięć podsumowań. Trzy metody mogą dodatkowo wskazać po osiem podmiotów. Łącznie to do 29 aktywnych wyników wbudowanych na jedno uruchomienie, przed ewentualnymi wycofaniami.
@@ -389,7 +389,7 @@ Już pojedyncze księgowanie tworzy relację, nawet jeśli jej nazwa zawiera `SH
 
 ### Jak zbudować widok klienta
 
-Bank powinien dostarczyć powiązanie klienta z rachunkami i kartami ważne w chwili operacji. Po pobraniu ich profili należy zachować rolę każdego rachunku i usunąć powtórzenia tej samej obserwacji. Rachunek wspólny, karta firmowa i terminal kasowy wymagają osobnej interpretacji.
+Bank zasila tabelę `bs_customer_link` okresami ważności powiązań. Widok `bs_tx_customer_v` wybiera je na moment płatności, od początku okresu włącznie do końca wyłącznie. Widok `bs_customer_profile_v` pokazuje dzisiejsze powiązania i liczbę aktywnych cech z ostatnich 24 h. Zachowaj role i usuń powtórzenia tej samej obserwacji. Rachunek wspólny, karta firmowa i terminal kasowy wymagają osobnej interpretacji.
 
 > Typ oddziela kartę 17 od rachunku 17. Dwa różne rachunki o numerze 17 z różnych źródeł bank musi rozróżnić już w tokenie wejściowym. W kontrakcie nie ma pola `customerId`.
 
@@ -456,8 +456,8 @@ System monitoringu może pobrać jeden rekord dla B zamiast każdorazowo wyszuki
 ### Który wynik pozostaje w profilu
 
 1. **Rozdzielenie obserwacji.** Kluczem w profilu jest algorytm i opcjonalny zakres. `VELOCITY/INCOMING:PLN` i `VELOCITY/OUTGOING:PLN` współistnieją. Dwa różne szybkie przekazania bez zakresu konkurują o jedną pozycję `RAPID_RELAY`.
-2. **Wybór wersji.** Dla tego samego ID wygrywa wyższa rewizja. Przy różnych ID nowsza aktywna obserwacja wygrywa według czasu zdarzenia. Przy remisie decyduje leksykograficznie większe ID. Wycofanie innego ID nie usuwa aktualnej pozycji.
-3. **Publikacja.** Pierwsza zaakceptowana zmiana uruchamia domyślnie 100 ms oczekiwania na następne zmiany tego podmiotu. Potem zadanie publikuje aktywne pozycje w `FeatureVector`. Odbiorca czeka również na zatwierdzenie przez Flink.
+2. **Wybór wersji.** Dla tego samego ID wygrywa wyższa rewizja. Przy różnych ID nowsza aktywna obserwacja wygrywa według czasu zdarzenia. Przy remisie wygrywa wyższa rewizja, a potem leksykograficznie mniejsze ID. Wycofanie innego ID nie usuwa aktualnej pozycji.
+3. **Publikacja.** Pierwsza zaakceptowana zmiana uruchamia domyślnie 100 ms oczekiwania na następne zmiany tego podmiotu. Potem zadanie publikuje aktywne pozycje w `FeatureVector`. Odbiorca czeka również na zatwierdzenie przez Flink. Po upływie retencji zadanie publikuje zaktualizowany profil, również pusty, nawet bez kolejnej płatności.
 
 | Pole | Jak używać |
 | --- | --- |
@@ -484,13 +484,14 @@ Kod · [FeatureView.java](../signal-flink/src/main/java/io/bankstream/flink/view
 
 ### Jak sprawdzić wynik w systemie banku
 
-Poniższe odczyty API mogą zasilać ekran analityka. Wyszukiwanie list domyślnie oddaje do 50 wyników, maksymalnie 200. Aby wrócić do kwot i pełnych szczegółów płatności, użyj ID dowodów w systemie źródłowym.
+Poza demonstracją dostęp wymaga certyfikatu, uprawnienia do zasobu i celu sprawdzenia. System rejestruje decyzję o dostępie. Wyszukiwanie list domyślnie oddaje do 50 wyników, maksymalnie 200. Aby wrócić do kwot i pełnych szczegółów płatności, użyj ID dowodów w systemie źródłowym.
 
+- `GET /api/v1/customers/{customerId}/profile` podaje status klienta, czas odczytu oraz liczby rachunków, kart i aktywnych cech. Nie ujawnia szczegółów wspólnych instrumentów.
 - `GET /api/v1/entities/ACCOUNT:B/features` zwraca najnowsze aktywne obserwacje według algorytmu i zakresu w Oracle.
 - `GET /api/v1/entities/ACCOUNT:B/signals` pokazuje bieżące wersje wielu wystąpień, także wycofanych. `GET /api/v1/signals/{signalId}` otwiera konkretną obserwację.
 - `GET /api/v1/entities/CARD:K7/neighborhood` ujawnia aktywne relacje karty. Domyślne okno wynosi 24 h, maksymalne 7 dni. Sprawdź `limitReached` i ustaw czas badanej sprawy.
 
-> Oracle wybiera spośród aktywnych wystąpień. Po wycofaniu najnowszego może pokazać wcześniejsze. Profil Kafka nie przywraca go automatycznie. Różnice wynikają też z retencji, reguł remisów oraz opóźnień. Przed decyzją porównaj ID, czas i wersję.
+> Oracle wybiera spośród aktywnych wystąpień. Po wycofaniu najnowszego może pokazać wcześniejsze. Profil Kafka nie przywraca go automatycznie. Różnice wynikają też z retencji oraz opóźnień. Przed decyzją porównaj ID, czas i wersję.
 
 Kod · [SignalQueryController.java](../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java) [OracleSignalStore.java](../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java) [FeatureView.java](../signal-flink/src/main/java/io/bankstream/flink/view/FeatureView.java) [openapi.yaml](openapi.yaml)
 
@@ -539,6 +540,8 @@ Kod · [StarCounterDetector.java](../signal-flink/src/main/java/io/bankstream/fl
 
 ### Jak wyjaśnić lukę
 
+Dla każdej pozycji źródłowej sprawdź wynik w `transactions.decisions.v1`. System odróżnia przyjęcie, spóźnienie, duplikat, starszą rewizję, konflikt treści i błędne wejście. W Oracle widok `bs_open_repair_v` pokazuje otwarte problemy, w tym korekty i przekroczenia limitów. Niezależny odczyt porównuje pozycje źródłowe i opublikowane sygnały z zapisami w bazie. Zgodność potwierdza dostawę. Nie dowodzi wykrycia wszystkich możliwych wzorców.
+
 Niepoprawne rekordy wejściowe kierowane są do `transactions.rejected.v1` z pozycją i przyczyną. Problemy z interpretacją rekordów przez projekcję mają osobny kanał `projection.rejected.v1`. Sprawdź też opóźnienia partycji oraz limity konkretnych detektorów.
 
 > Po wygaśnięciu stanu Flink może nie rozpoznać duplikatu ani wszystkich dawnych powiązań wymagających wyłączenia. Dla długiego cyklu korekt trzeba dobrać retencję i przewidzieć odtworzenie historii poza bieżącym strumieniem.
@@ -584,7 +587,7 @@ Nie dodawaj wpisów wewnętrznych do liczby płatności. Jedna płatność wywo�
 
 ### Dwa ograniczenia, które trzeba sprawdzić w pierwszej kolejności
 
-**Zapis Oracle.** Dla jednej zmiany relacji kod wykonuje dwa polecenia aktualizacji lub wstawienia węzłów i jedno dla relacji. Model oznacza 1,8 mln takich poleceń/s oraz 200 tys. dla transakcji, jeszcze przed obsługą sygnałów. Grupowanie w jedną transakcję bazodanową nie usuwa osobnych wykonań SQL. Ten etap wymaga odrębnego pomiaru i może wymagać przebudowy zapisu.
+**Zapis Oracle.** Projekcja zapisuje partię z jednej partycji w dzienniku i wspólnie przetwarza powtarzające się identyfikatory węzłów i relacji. Przy 200 tys. płatności na sekundę oraz trzech relacjach na każdą nadal trzeba obsłużyć 600 tys. zmian relacji na sekundę. Do kosztu zapisu dochodzą kopie danych źródłowych, decyzje i niezależna weryfikacja. Wydajność tego etapu wymaga odrębnego pomiaru.
 
 **Pokrycie grup.** Domyślne 16 fragmentów po 4 096 miejsc daje 65 536 miejsc na węzły na przedział w całym zadaniu. Rachunek może zajmować miejsca w kilku fragmentach. Przy milionach rachunków trzeba zmierzyć odrzucenia i dobrać podział oraz pamięć.
 
@@ -610,7 +613,7 @@ Po włączeniu modułu pojedynczy harmonogram domyślnie pobiera do 8 sygnałów
 
 Przy 200 nowych analizach/s i obsłudze najwyżej 4/s po minucie może czekać co najmniej 11 760 dodatkowych analiz grafowych. Wtedy profil online może być świeży, lecz jego kontekst sieciowy pozostanie niepełny. Dodatkowo sygnały `FAN_IN` napływają falami po zamknięciu okien.
 
-Przed zwiększeniem ruchu zmierz osobno rozkład obu typów startowych i czas analizy. Dobierz wielkość partii, harmonogram, wydajność bazy i odczytu kolejki. Przy wielu instancjach trzeba zapewnić rozdział pracy i kontrolę ponowień, ponieważ odczyt oczekujących publikacji nie przydziela ich wyłącznie jednemu wykonawcy.
+Przed zwiększeniem ruchu zmierz osobno rozkład obu typów startowych i czas analizy. Dobierz wielkość partii, harmonogram, wydajność bazy i odczytu kolejki. Instancje czasowo rezerwują pracę w Oracle. Po wygaśnięciu rezerwacji inna instancja może przejąć zadanie. Ponowna publikacja jest możliwa po awarii, więc odbiorca powinien sprawdzić identyfikator i rewizję.
 
 > Kryterium gotowości to stabilna liczba oczekujących spraw i akceptowalny wiek najstarszej z nich, również po szczycie. Zmniejszanie próbki lub wyłączanie reguł wymaga ponownego zbadania, ile istotnych przypadków nadal wykrywamy.
 

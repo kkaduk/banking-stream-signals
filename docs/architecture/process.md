@@ -40,10 +40,10 @@ sequenceDiagram
     participant O as Oracle
     participant W as Graph worker
     K->>P: Committed canonical, edge and signal records in separate groups
-    P->>O: Write one topic batch and commit
+    P->>O: Commit one partition slice, its journal and cursor
     P->>K: Acknowledge rejects, then commit source offsets
-    W->>O: Drain pending outbox and read settled seed revisions
-    W->>O: Sample current active graph at seed time cutoff
+    W->>O: Lease outbox rows and claim eligible seeds
+    W->>O: Check edge barrier, then sample at seed cutoff
     W->>O: Lock and recheck seed revision, stage results and mark work
     W->>K: Publish staged graph observation by signal ID
     K-->>W: Acknowledge publication
@@ -51,17 +51,17 @@ sequenceDiagram
     K->>P: Graph observation becomes a separate signal projection input
 ```
 
-The graph worker's fixed-delay loop drains a bounded outbox batch before assessing seeds and defers assessment when that batch is full. By default it runs every two seconds and selects `FAN_IN` and `RAPID_RELAY` seed revisions after ten seconds of settling. It allocates a quota per configured algorithm. The settle interval is measured against Oracle signal-row update time and acts as a buffer for the independently consumed edge stream. Edge projection lag can exceed that interval. Evaluators should interpret a finding against the sampled graph and the current edge lag.
+The graph worker's fixed-delay loop drains a bounded outbox batch before assessing seeds and defers assessment when that batch is full. By default it runs every two seconds and selects `FAN_IN` and `RAPID_RELAY` seed revisions after ten seconds of settling. It allocates a quota per configured algorithm. The settle interval is measured against Oracle signal-row update time and acts as a buffer for the independently consumed edge stream. After claiming work, each worker waits for the committed edge projection to cover a frozen vector of end offsets. Evaluators should interpret a finding against the sampled graph and the current edge lag.
 
 For an active seed, graph analysis obtains a consistent read-only view. It follows active outgoing transfers and eligible associations in either direction, bounded by the seed's event-time cutoff, lookback, hop count, vertex cap, and per-vertex observation cap. Each configured detector receives the same sample. Analysis and staging use separate database transactions. A revision check under a seed row lock validates the work at staging time. That transaction records outputs and advances the seed work revision together. It stages inactive revisions for prior result IDs absent from the new output, including when a seed becomes inactive. After publication, the ordinary graph signal projection writes the results into Oracle's signal tables. Reassessment requires a new seed revision. [Worker settings and scheduling](classes-service.md) · [Graph sampling and calculations](classes-oracle.md)
 
 ## Feature assembly
 
-`FeatureViewJob` consumes the two signal topics as an independent Flink deployment. It decodes payloads and repartitions by typed subject ID. It uses processing-time flush timers and consumes no event-time watermarks of its own. Within each family, a signal with the same ID replaces its predecessor only at a higher revision. An active signal with a different ID wins by newer event time, then by a lexicographically greater ID on ties. A retraction for a different occurrence leaves the selected occurrence intact.
+`FeatureViewJob` consumes the two signal topics as an independent Flink deployment. It decodes payloads and repartitions by typed subject ID. It uses processing-time flush timers and consumes no event-time watermarks of its own. Within each family, a signal with the same ID replaces its predecessor only at a higher revision. An active signal with a different ID wins by newer event time, then by higher revision and lexicographically smaller ID on ties. A retraction for a different occurrence leaves the selected occurrence intact.
 
 The default processing-time coalescing interval is 100 ms and per-entry retention is 24 hours. The job drops records larger than 16 KiB, holds up to 64 families per subject, and uses a 512 KiB budget for retained signal payloads. It selects active signals by descending event time, breaking ties by family, and sets `truncated` when the family or payload limit causes loss. A retraction of the selected occurrence leaves its family absent from the output until a qualifying update arrives. Oracle's read endpoint can select an older active occurrence from the stored rows.
 
-The emitted `asOf` is the maximum event time of retained entries, including inactive ones. `emittedAt` comes from processing time. Use the individual signal timestamps and `retentionMillis` to assess freshness. The vector revision increases while its sequence state is retained. Expiry is passive. Kafka can retain a vector after its contributing state expires, so consumers should apply per-signal freshness criteria. [Feature operator and job](classes-flink.md#feature-job)
+The emitted `asOf` is the maximum event time of retained entries, including inactive ones. `emittedAt` comes from processing time. Use the individual signal timestamps and `retentionMillis` to assess freshness. The vector revision increases while its sequence state is retained. Processing-time expiry publishes a refreshed vector, including an empty one with the last known event time when all members expire. Apply per-signal freshness criteria during outages. [Feature operator and job](classes-flink.md#feature-job)
 
 ## Recovery and visibility
 
@@ -69,7 +69,7 @@ The emitted `asOf` is the maximum event time of retained entries, including inac
 | --- | --- | --- |
 | Flink job fails before a Kafka transaction commits | Restore source positions, timers and keyed state from a successful checkpoint. Uncommitted sink messages stay invisible to committed readers. | A pause in committed output while the job recovers. |
 | Oracle batch fails | Roll back the batch and leave source offsets available for retry. | Other projection groups can continue, so canonical, graph and signal freshness can differ. |
-| Oracle batch commits before source offsets advance | Replay from Kafka on restart or rebalance. Store writes compare revisions and signal history is keyed by ID and revision. | Stable current state. Rejection metadata can be delivered again if it was published before the failed offset commit. |
+| Oracle batch commits before source offsets advance | Resume from the fenced Oracle next offset on reassignment. Store writes compare revisions and signal history is keyed by ID and revision. | Stable current state. Rejection metadata can be delivered again if it was published before the failed offset commit. |
 | Graph analysis races a new seed revision | Staging checks the current seed row in a transaction. The new revision remains eligible for later work. | Signals from already committed work may be visible before the newer revision is assessed. |
 | Kafka graph publication succeeds before the outbox mark commits | The next worker pass can send the same `(signalId, revision)` again. | Downstream consumers should apply revision-aware updates and honor `active=false`. |
 | One feature job is slow or recovering | Its offsets and state are separate from online detection and Oracle projection. | Individual observations can be current while the compacted feature view is stale. |

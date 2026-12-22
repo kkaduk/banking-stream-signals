@@ -1,5 +1,6 @@
 package io.bankstream.flink.detector;
 
+import io.bankstream.flink.Coverage;
 import io.bankstream.flink.FlinkOptions;
 import io.bankstream.flink.SignalDetector;
 import io.bankstream.flink.SignalOutput;
@@ -104,6 +105,8 @@ public final class BucketedUnionFindDetector implements SignalDetector {
                 count.update(vertices);
                 capped.update(true);
                 overflow.inc();
+                out.collect(Coverage.issue("DSU_OVERFLOW", edge.partition(), edge.transactionId,
+                        edge.end - edge.window, edge.end));
                 return;
             }
             if (addSource) {

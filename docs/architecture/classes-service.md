@@ -2,7 +2,7 @@
 
 [Architecture index](README.md) · [Logical view](logical.md) · [Process view](process.md)
 
-The `io.bankstream.service` package contains seven top-level types and four named nested types. The Spring Boot process assembles the read API, Kafka-to-Oracle projection and scheduled Oracle graph evaluation with independent role switches. It shares an `OracleSignalStore` and, when projection or graph work is enabled, one Kafka producer per process. [Service configuration](../../signal-service/src/main/resources/application.properties)
+The `io.bankstream.service` package includes projection, auditing, graph and investigation roles. The Spring Boot process assembles the read API, Kafka-to-Oracle projection and scheduled Oracle graph evaluation with independent role switches. It shares an `OracleSignalStore` and, when projection or graph work is enabled, one Kafka producer per process. [Service configuration](../../signal-service/src/main/resources/application.properties)
 
 ## Relationships
 
@@ -11,8 +11,8 @@ classDiagram
     class Publisher["KafkaProducer of String and String"]
     class Rollup["MeterRegistry"]
     class ProjectionWorker["KafkaProjection.Worker"]
-    class BatchWriter["KafkaProjection.BatchWriter"]
-    class Rejection["KafkaProjection.Rejection"]
+    class ProjectionStore
+    class Rejection["ProjectionStore.Rejection"]
     class Neighborhood["SignalQueryController.Neighborhood"]
     class DataSource
     SignalServiceApplication ..> KafkaSettings : binds
@@ -23,15 +23,18 @@ classDiagram
     KafkaPublishing ..> Publisher : constructs and closes
     KafkaProjection --> KafkaSettings : configures consumers
     KafkaProjection *-- ProjectionWorker : owns threads
-    KafkaProjection ..> OracleSignalStore : binds write methods
-    ProjectionWorker --> BatchWriter : writes a poll batch
+    KafkaProjection --> SourceInventory : verifies topic identity
+    ProjectionStore --> OracleSignalStore : uses JDBC transactions
+    SignalAuditor --> SignalAudit : reconciles committed ranges
+    InvestigationAccess --> OracleSignalStore : verifies and audits grants
+    ProjectionWorker --> ProjectionStore : writes a partition slice
     ProjectionWorker *-- KafkaConsumer : owns one client at a time
     ProjectionWorker ..> Rejection : creates invalid record metadata
     ProjectionWorker --> Publisher : publishes rejections
     ProjectionWorker --> Rollup : records outcomes and lag
     GraphWorker --> GraphSettings : reads work limits
     GraphWorker *-- OracleGraphAnalytics : constructs and invokes
-    GraphWorker --> OracleSignalStore : polls and updates
+    GraphWorker --> GraphQueue : leases and stages
     OracleGraphAnalytics --> OracleSignalStore : reads graph and embeddings
     GraphWorker --> Publisher : publishes graph signals
     GraphWorker --> Rollup : records graph timings and outcomes
@@ -53,17 +56,16 @@ classDiagram
 
 | Type | Responsibility and direct relationships |
 | --- | --- |
-| [`KafkaProjection`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Implements Spring `SmartLifecycle` and starts the configured number of workers per topic. It binds `transactions.canonical.v1` to `TransactionEvent` and `OracleSignalStore.recordTransactions`, `graph.edges.v1` to `GraphEdge` and `recordEdges`, and `signals.online.v1` and `signals.graph.v1` to `Signal` and `recordSignals`. It supplies each worker a shared producer, settings and `MeterRegistry`. On shutdown it wakes consumers and joins worker threads within a shared deadline. |
-| [`KafkaProjection.Worker<T>`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Owns a thread and one active consumer for a single role. It decodes payloads through `Json`, writes valid records via `BatchWriter`, waits for broker acknowledgments for rejected records, then commits offsets. It resumes failed work with a replacement consumer and exponential backoff from one to thirty seconds. It instruments batch outcomes, duration, business event age, retries, Kafka lag and broker connectivity. |
-| [`KafkaProjection.BatchWriter<T>`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Functional interface between a worker and a JDBC batch operation. Accepts the valid records from a poll, returns the count reported as written by the bound store method, and propagates `SQLException` to the worker's retry path. |
-| [`KafkaProjection.Rejection`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Carries source topic, partition, offset, Kafka record timestamp and reason for a malformed projection record. Its `topic:partition:offset` identity becomes the Kafka key. The emitted record carries source position and a reason code while omitting the input payload. |
-| [`GraphWorker`](../../signal-service/src/main/java/io/bankstream/service/GraphWorker.java) | Runs a fixed-delay cycle when the graph role is enabled. It first drains unpublished outbox rows and defers fresh analysis if that batch fills. It then allocates seed work across the configured algorithms, calls `OracleGraphAnalytics.analyze` and asks `OracleSignalStore` to stage the revision and its outbox publications atomically. It sends `Signal` outputs to `signals.graph.v1` keyed by signal ID and marks each revision published after broker acknowledgment. Micrometer records analysis duration, staged seeds, published revisions, full outbox batches and retries. |
+| [`KafkaProjection`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Implements Spring `SmartLifecycle` and starts the configured number of workers per topic. It projects raw values, decisions, repair records, canonical transactions, edges and both signal lanes through `ProjectionStore`. It supplies each worker a shared producer, settings and `MeterRegistry`. On shutdown it wakes consumers and joins worker threads within a shared deadline. |
+| [`KafkaProjection.Worker`](../../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java) | Owns a thread and one active consumer for a single role. It decodes wire values through `ProjectionStore.Delivery`, journals each partition slice, waits for broker acknowledgments for rejected records, then commits offsets. It resumes failed work with a replacement consumer and exponential backoff from one to thirty seconds. It instruments batch outcomes, duration, business event age, retries, Kafka lag and broker connectivity. |
+| [`ProjectionStore.Rejection`](../../signal-oracle/src/main/java/io/bankstream/oracle/ProjectionStore.java) | Carries source topic, partition, offset, Kafka record timestamp and reason for a malformed projection record. Its `topic:partition:offset` identity becomes the Kafka key. The emitted record carries source position and a reason code while omitting the input payload. |
+| [`GraphWorker`](../../signal-service/src/main/java/io/bankstream/service/GraphWorker.java) | Runs a fixed-delay cycle when the graph role is enabled. It first drains unpublished outbox rows and defers fresh analysis if that batch fills. It then allocates seed work across the configured algorithms, checks the edge progress barrier, calls `OracleGraphAnalytics.prepare` and asks `GraphQueue` to stage the revision and its outbox publications atomically. It sends `Signal` outputs to `signals.graph.v1` keyed by signal ID and marks each revision published after broker acknowledgment. Micrometer records analysis duration, staged seeds, published revisions, full outbox batches and retries. |
 
 ## Read API
 
 | Type | Responsibility and direct relationships |
 | --- | --- |
-| [`SignalQueryController`](../../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java) | Maps the read-only `/api/v1` routes to `OracleSignalStore`. The entity feature route returns the latest active signal per algorithm and scope. The entity signals route returns current occurrence revisions, including inactive ones. The signal ID route returns one occurrence or HTTP 404. The neighborhood route selects a bounded one-hop time slice of graph edges. It validates identifiers, limits and time ranges, maps invalid requests to HTTP 400 and returns a sanitized HTTP 503 for SQL failures. |
+| [`SignalQueryController`](../../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java) | Maps the read-only `/api/v1` routes to `OracleSignalStore`. The customer profile returns current aggregate counts. The entity feature route returns the latest active signal per algorithm and scope. The entity signals route returns current occurrence revisions, including inactive ones. The signal ID route returns one occurrence or HTTP 404. The neighborhood route selects a bounded one-hop time slice of graph edges. It validates identifiers, limits and time ranges, maps invalid requests to HTTP 400 and returns a sanitized HTTP 503 for SQL failures. |
 | [`SignalQueryController.Neighborhood`](../../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java) | Response record containing the subject, effective `from` and `asOf` bounds, `limitReached` and matching `GraphEdge` rows. `limitReached` means the number of returned rows equals the requested cap. Clients can issue another query with adjusted time bounds. |
 
 The [OpenAPI contract](../openapi.yaml) documents HTTP parameters and representations. See the [Oracle catalog](classes-oracle.md) for the store and graph analytics methods and the [contracts catalog](classes-contracts.md) for the types crossing Kafka and HTTP boundaries.

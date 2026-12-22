@@ -28,7 +28,7 @@ docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
-`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The demo also installs the [customer profile views](../signal-oracle/customer-profile.md). The Oracle listener defaults to all host interfaces. Set `DEMO_ORACLE_BIND_IP=127.0.0.1` for local-only database access before starting Compose. Keep the demo credentials and single-broker settings within this local environment.
+`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The demo also installs the [customer profile views](../signal-oracle/customer-profile.md). The Oracle listener defaults to loopback. Compose enables the independent audit and disables the production certificate gate for the isolated demo only. The [operations guide](../docs/architecture/operations.md) covers upgrades of retained volumes and historical decision gaps. Keep the demo credentials and single-broker settings within this local environment.
 
 The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
 
@@ -120,7 +120,7 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | `DEMO_ENABLE_ANN` | `true`. Enables the application's Oracle nearest-neighbor query and the matching demo check. Set `false` before starting the service and dashboard for an embedding-only demo. |
 | `DEMO_ENABLE_HNSW_INDEX` | `false`. Set `true` for `oracle-init` after enabling the vector pool to install an HNSW index. |
 | `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/graph-quickstart:latest`. Pin a suitable build for your platform and verify the database version. |
-| `DEMO_ORACLE_BIND_IP` | `0.0.0.0` by default. Use `127.0.0.1` for a local-only Oracle listener. |
+| `DEMO_ORACLE_BIND_IP` | `127.0.0.1` by default for local-only Oracle access. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |

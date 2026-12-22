@@ -32,7 +32,9 @@ class FeatureViewTest {
         FeatureView.Update current = update("b", 200, 1, true);
         assertFalse(FeatureView.replaces(current, update("a", 100, 9, true)));
         assertFalse(FeatureView.replaces(current, update("a", 300, 10, false)));
-        assertTrue(FeatureView.replaces(current, update("c", 200, 1, true)));
+        assertFalse(FeatureView.replaces(current, update("c", 200, 1, true)));
+        assertTrue(FeatureView.replaces(current, update("a", 200, 1, true)));
+        assertTrue(FeatureView.replaces(current, update("c", 200, 2, true)));
     }
 
     private static FeatureView.Update update(String id, long time, long revision, boolean active) {

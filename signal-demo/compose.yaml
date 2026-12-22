@@ -53,7 +53,7 @@ services:
     environment:
       ORACLE_PWD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
     ports:
-      - "${DEMO_ORACLE_BIND_IP:-0.0.0.0}:${DEMO_ORACLE_PORT:-1521}:1521"
+      - "${DEMO_ORACLE_BIND_IP:-127.0.0.1}:${DEMO_ORACLE_PORT:-1521}:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
@@ -134,6 +134,7 @@ services:
       context: ..
       dockerfile: signal-demo/docker/Dockerfile.service
     environment:
+      SIGNAL_API_PROTECTED: "false"
       SIGNAL_SERVICE_ADDRESS: 0.0.0.0
       SIGNAL_SERVICE_PORT: "8086"
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
@@ -143,6 +144,7 @@ services:
       ORACLE_POOL_SIZE: "${DEMO_ORACLE_POOL_SIZE:-8}"
       KAFKA_PROJECTION_WORKERS: "${DEMO_PROJECTION_WORKERS:-1}"
       KAFKA_PROJECTION_BATCH_SIZE: "${DEMO_PROJECTION_BATCH_SIZE:-100}"
+      SIGNAL_AUDIT_ENABLED: "true"
       GRAPH_WORKER_ENABLED: "true"
       GRAPH_ANN_ENABLED: "${DEMO_ENABLE_ANN:-true}"
       GRAPH_SETTLE_DELAY: 5s

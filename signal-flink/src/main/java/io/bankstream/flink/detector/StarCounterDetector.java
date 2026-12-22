@@ -1,5 +1,6 @@
 package io.bankstream.flink.detector;
 
+import io.bankstream.flink.Coverage;
 import io.bankstream.flink.FlinkOptions;
 import io.bankstream.flink.SignalDetector;
 import io.bankstream.flink.SignalOutput;
@@ -128,6 +129,8 @@ public final class StarCounterDetector implements SignalDetector {
                 } else {
                     pane.overflow = true;
                     approximated.inc();
+                    out.collect(Coverage.issue("DISTINCT_APPROXIMATION", fact.subject, fact.transaction,
+                            end - PANE, end));
                 }
             }
             if (pane.evidence.length < EVIDENCE_LIMIT) {

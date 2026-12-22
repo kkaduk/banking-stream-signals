@@ -162,8 +162,14 @@ public final class OracleSignalStore {
             return true;
         } catch (SQLException failure) {
             if (failure.getErrorCode() == 1) {
-                // The revision table has exactly one unique constraint: identity and revision.
-                return false;
+                try (PreparedStatement read = statement(connection, """
+                        SELECT payload FROM bs_signal_revision WHERE signal_id=? AND revision=?
+                        """, signal.signalId(), signal.revision()); ResultSet row = read.executeQuery()) {
+                    if (row.next() && Json.read(row.getString(1), Signal.class).equals(signal)) {
+                        return false;
+                    }
+                    throw new SQLException("Conflicting immutable signal revision", failure);
+                }
             }
             throw failure;
         }
@@ -181,6 +187,37 @@ public final class OracleSignalStore {
                 """, subjectId, checkedLimit(limit));
     }
 
+    /** Commit both approvals and denials before allowing a read. */
+    public boolean authorize(String fingerprint, String purpose, String operation, String resource) throws SQLException {
+        return write(c -> {
+            boolean allowed;
+            try (PreparedStatement query = statement(c, """
+                    SELECT 1 FROM bs_access_grant WHERE client_sha256=? AND purpose=? AND operation=?
+                    AND resource_id=? AND valid_from<=SYSTIMESTAMP AND valid_to>SYSTIMESTAMP
+                    """, fingerprint, purpose, operation, resource); ResultSet rows = query.executeQuery()) {
+                allowed = rows.next();
+            }
+            update(c, """
+                    INSERT INTO bs_access_audit(client_sha256,purpose,operation,resource_id,allowed) VALUES(?,?,?,?,?)
+                    """, fingerprint, purpose, operation, resource, flag(allowed));
+            return allowed;
+        });
+    }
+
+    public record CustomerProfile(String customerId, String status, long asOfMs, long accounts,
+                                  long cards, long activeFeatures, Long latestSignalMs) {}
+
+    public Optional<CustomerProfile> customerProfile(String id) throws SQLException {
+        try (Connection c = dataSource.getConnection(); PreparedStatement query = statement(c, """
+                SELECT customer_status,as_of_ms,account_count,card_count,feature_count,latest_signal_ms
+                FROM bs_customer_profile_v WHERE customer_id=?
+                """, id); ResultSet rows = query.executeQuery()) {
+            return rows.next() ? Optional.of(new CustomerProfile(id, rows.getString(1), rows.getLong(2),
+                    rows.getLong(3), rows.getLong(4), rows.getLong(5), rows.getObject(6, Long.class)))
+                    : Optional.empty();
+        }
+    }
+
     public List<Signal> findFeatures(String subjectId, int limit) throws SQLException {
         return signals("""
                 SELECT payload FROM (
@@ -193,53 +230,41 @@ public final class OracleSignalStore {
                 """, subjectId, checkedLimit(limit));
     }
 
-    public List<Signal> pendingSeeds(String algorithm, long settleDelayMs, int limit) throws SQLException {
-        if (settleDelayMs < 0) {
-            throw new IllegalArgumentException("The seed settling delay must be nonnegative");
+    boolean stageSeedOutputs(Connection connection, Signal seed, List<Signal> outputs) throws SQLException {
+        Long previousRevision;
+        try (PreparedStatement query = statement(connection, """
+                SELECT revision, work_revision FROM bs_signal_current WHERE signal_id = ? FOR UPDATE
+                """, seed.signalId()); ResultSet row = query.executeQuery()) {
+            if (!row.next() || row.getLong(1) != seed.revision()) {
+                return false;
+            }
+            long assessedRevision = row.getLong(2);
+            previousRevision = row.wasNull() ? null : assessedRevision;
+            if (previousRevision != null && previousRevision >= seed.revision()) {
+                return false;
+            }
         }
-        return signals("SELECT r.payload " + CURRENT_JOIN + """
-                WHERE s.pending_algorithm = ?
-                  AND s.pending_updated_at <= SYSTIMESTAMP - NUMTODSINTERVAL(? / 1000, 'SECOND')
-                ORDER BY s.pending_updated_at, s.signal_id FETCH FIRST ? ROWS ONLY
-                """, algorithm, settleDelayMs, checkedLimit(limit));
-    }
 
-    public boolean stageSeedOutputs(Signal seed, List<Signal> outputs) throws SQLException {
-        return write(connection -> {
-            Long previousRevision;
-            try (PreparedStatement query = statement(connection, """
-                    SELECT revision, work_revision FROM bs_signal_current WHERE signal_id = ? FOR UPDATE
-                    """, seed.signalId()); ResultSet row = query.executeQuery()) {
-                if (!row.next() || row.getLong(1) != seed.revision()) {
-                    return false;
-                }
-                long assessedRevision = row.getLong(2);
-                previousRevision = row.wasNull() ? null : assessedRevision;
-                if (previousRevision != null && previousRevision >= seed.revision()) {
-                    return false;
-                }
+        Map<String, Signal> changes = new LinkedHashMap<>();
+        for (Signal output : outputs) {
+            if (output.revision() != seed.revision() || changes.putIfAbsent(output.signalId(), output) != null) {
+                throw new IllegalArgumentException("Graph results must have unique identities and the seed revision");
             }
+        }
+        if (previousRevision != null) {
+            retractMissing(connection, seed, previousRevision, changes);
+        }
+        for (Signal output : changes.values()) {
+            update(connection, """
+                    INSERT INTO bs_graph_outbox (seed_id, active, signal_id, revision, payload)
+                      VALUES (?, ?, ?, ?, ?)
+                    """, seed.signalId(), flag(output.active()), output.signalId(), output.revision(),
+                    document(output));
+        }
+        update(connection, "UPDATE bs_signal_current SET work_revision = ? WHERE signal_id = ?",
+                seed.revision(), seed.signalId());
+        return true;
 
-            Map<String, Signal> changes = new LinkedHashMap<>();
-            for (Signal output : outputs) {
-                if (output.revision() != seed.revision() || changes.putIfAbsent(output.signalId(), output) != null) {
-                    throw new IllegalArgumentException("Graph results must have unique identities and the seed revision");
-                }
-            }
-            if (previousRevision != null) {
-                retractMissing(connection, seed, previousRevision, changes);
-            }
-            for (Signal output : changes.values()) {
-                update(connection, """
-                        INSERT INTO bs_graph_outbox (seed_id, active, signal_id, revision, payload)
-                          VALUES (?, ?, ?, ?, ?)
-                        """, seed.signalId(), flag(output.active()), output.signalId(), output.revision(),
-                        document(output));
-            }
-            update(connection, "UPDATE bs_signal_current SET work_revision = ? WHERE signal_id = ?",
-                    seed.revision(), seed.signalId());
-            return true;
-        });
     }
 
     private void retractMissing(Connection connection, Signal seed, long previousRevision,
@@ -256,20 +281,6 @@ public final class OracleSignalStore {
                 }
             }
         }
-    }
-
-    public List<Signal> pendingGraphOutputs(int limit) throws SQLException {
-        return signals("""
-                SELECT payload FROM bs_graph_outbox WHERE published_at IS NULL
-                ORDER BY sequence_no FETCH FIRST ? ROWS ONLY
-                """, checkedLimit(limit));
-    }
-
-    public boolean markGraphOutputPublished(String signalId, long revision) throws SQLException {
-        return write(connection -> update(connection, """
-                UPDATE bs_graph_outbox SET published_at = SYSTIMESTAMP
-                WHERE signal_id = ? AND revision = ? AND published_at IS NULL
-                """, signalId, revision) > 0);
     }
 
     public List<GraphEdge> neighborhood(String subjectId, long fromMs, long asOfMs, int limit) throws SQLException {
@@ -307,27 +318,35 @@ public final class OracleSignalStore {
         return results;
     }
 
-    Optional<SimilarEntity> storeAndCompare(String subject, long asOfMs, float[] vector) throws SQLException {
-        // Search Oracle's corpus of previous structural vectors. Only as-of-eligible other entities are candidates.
+    void storeEmbedding(Connection connection, String subject, long asOfMs, float[] vector) throws SQLException {
+        String embedding = Json.write(vector);
+        update(connection, """
+                MERGE INTO bs_graph_embedding t USING (SELECT ? subject_id, ? event_time_ms FROM dual) i
+                ON (t.subject_id = i.subject_id)
+                WHEN MATCHED THEN UPDATE SET t.event_time_ms = i.event_time_ms,
+                  t.embedding = TO_VECTOR(?, 32, FLOAT32) WHERE t.event_time_ms < i.event_time_ms
+                WHEN NOT MATCHED THEN INSERT (subject_id, event_time_ms, embedding)
+                  VALUES (i.subject_id, i.event_time_ms, TO_VECTOR(?, 32, FLOAT32))
+                """, subject, asOfMs, embedding, embedding);
+    }
+
+    Optional<SimilarEntity> compare(String subject, long asOfMs, float[] vector) throws SQLException {
         return write(connection -> {
             String embedding = Json.write(vector);
-            update(connection, """
-                    MERGE INTO bs_graph_embedding t USING (SELECT ? subject_id, ? event_time_ms FROM dual) i
-                    ON (t.subject_id = i.subject_id)
-                    WHEN MATCHED THEN UPDATE SET t.event_time_ms = i.event_time_ms,
-                      t.embedding = TO_VECTOR(?, 32, FLOAT32) WHERE t.event_time_ms < i.event_time_ms
-                    WHEN NOT MATCHED THEN INSERT (subject_id, event_time_ms, embedding)
-                      VALUES (i.subject_id, i.event_time_ms, TO_VECTOR(?, 32, FLOAT32))
-                    """, subject, asOfMs, embedding, embedding);
             try (PreparedStatement query = statement(connection, """
                     SELECT subject_id, VECTOR_DISTANCE(embedding, TO_VECTOR(?, 32, FLOAT32), COSINE) distance
                     FROM bs_graph_embedding WHERE subject_id <> ? AND event_time_ms <= ?
                     ORDER BY VECTOR_DISTANCE(embedding, TO_VECTOR(?, 32, FLOAT32), COSINE)
                     FETCH APPROX FIRST 1 ROWS ONLY WITH TARGET ACCURACY 90
                     """, embedding, subject, asOfMs, embedding); ResultSet rows = query.executeQuery()) {
-                return rows.next()
-                        ? Optional.of(new SimilarEntity(rows.getString(1), rows.getDouble(2)))
-                        : Optional.empty();
+                if (rows.next()) {
+                    double distance = rows.getDouble(2);
+                    // Cosine distance is undefined for a zero vector in legacy data.
+                    if (!rows.wasNull() && Double.isFinite(distance)) {
+                        return Optional.of(new SimilarEntity(rows.getString(1), distance));
+                    }
+                }
+                return Optional.empty();
             }
         });
     }
@@ -347,7 +366,7 @@ public final class OracleSignalStore {
         return List.copyOf(result);
     }
 
-    private PreparedStatement statement(Connection connection, String sql, Object... args) throws SQLException {
+    PreparedStatement statement(Connection connection, String sql, Object... args) throws SQLException {
         PreparedStatement statement = connection.prepareStatement(sql);
         try {
             statement.setQueryTimeout(queryTimeoutSeconds);
@@ -373,13 +392,13 @@ public final class OracleSignalStore {
         }
     }
 
-    private int update(Connection connection, String sql, Object... args) throws SQLException {
+    int update(Connection connection, String sql, Object... args) throws SQLException {
         try (PreparedStatement statement = statement(connection, sql, args)) {
             return statement.executeUpdate();
         }
     }
 
-    private <T> T write(SqlWork<T> work) throws SQLException {
+    <T> T write(SqlWork<T> work) throws SQLException {
         for (int attempt = 0; ; attempt++) {
             try (Connection connection = dataSource.getConnection()) {
                 connection.setAutoCommit(false);
@@ -423,7 +442,7 @@ public final class OracleSignalStore {
     }
 
     @FunctionalInterface
-    private interface SqlWork<T> {
+    interface SqlWork<T> {
         T run(Connection connection) throws SQLException;
     }
 }
