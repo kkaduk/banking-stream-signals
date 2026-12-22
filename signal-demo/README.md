@@ -23,12 +23,12 @@ mvn verify &&
 docker compose -f signal-demo/compose.yaml build &&
 docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 kafka oracle jobmanager taskmanager &&
 docker compose -f signal-demo/compose.yaml run --rm kafka-init &&
-docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local &&
 docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
-`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The demo also installs the [customer profile views](../signal-oracle/customer-profile.md). The Oracle listener defaults to loopback. Compose enables the independent audit and disables the production certificate gate for the isolated demo only. The [operations guide](../docs/architecture/operations.md) covers upgrades of retained volumes and historical decision gaps. Keep the demo credentials and single-broker settings within this local environment.
+`kafka-init` creates missing application topics with six partitions by default. The schema initializer uses the Oracle container's `oracle` OS user for local SYSDBA access, then connects as `signal_app` to install the schema and test a property graph query. `flink-submit` starts the detector and feature-view jobs. The demo also installs the [customer profile views](../signal-oracle/customer-profile.md). The Oracle port is published on all host interfaces by default. Compose enables the independent audit and disables the production certificate gate for the isolated demo only. The [operations guide](../docs/architecture/operations.md) covers upgrades of retained volumes and historical decision gaps. Keep the demo credentials and single-broker settings within this local environment. [Oracle local OS authentication](https://docs.oracle.com/en/database/oracle/oracle-database/26/xeinl/connecting-to-oracle-ai-database-free.html)
 
 The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
 
@@ -48,10 +48,15 @@ To try multiple partitions on an older stack, expand the raw topic using the com
 
 If initialization stopped while configuring vector memory, creating the work-queue index, or creating `bs_graph_outbox`, rerun the Oracle setup step with the updated files. The initializer applies the `CREATE SEQUENCE` grant for the outbox identity column even when `signal_app` already exists. It preserves objects already created in the existing Oracle volume. If Flink already returned two job IDs, those jobs can continue using the existing Kafka topics. [Oracle identity columns](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/CREATE-TABLE.html)
 
+If the separate `oracle-init` container reported `ORA-01017` on its SYS login, the local initializer below uses OS authentication inside the running database container. The first `up` applies the setup file mounts to an existing container while retaining its database volume.
+
 ```bash
-docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 oracle &&
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
+
+The separate `oracle-init` service still supports deployments where the configured administrator password can authenticate as SYS over TCP.
 
 ### Recover from a Graph Quickstart startup failure
 
@@ -61,7 +66,7 @@ If Oracle startup fails with `ORA-00600` and `libshpkavx2.so` after switching fr
 
 ```bash
 docker compose -f signal-demo/compose.yaml up -d --force-recreate --wait --wait-timeout 360 oracle &&
-docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
@@ -72,11 +77,12 @@ If the library error also occurs on the dedicated Quickstart volume, use the pre
 The optional HNSW path uses an Oracle vector pool configured at startup. Run `prepare-vector` to configure the demo instance if its pool is disabled. Restart Oracle if the command reports that it saved the setting, then wait for Oracle to become healthy before installing the index. [Oracle vector memory configuration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html)
 
 ```bash
-docker compose -f signal-demo/compose.yaml run --rm oracle-init prepare-vector
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle bash /demo/init.sh --local prepare-vector
 # If the vector pool setting was saved, apply it on restart.
 docker compose -f signal-demo/compose.yaml restart oracle
 docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 oracle
-DEMO_ENABLE_HNSW_INDEX=true docker compose -f signal-demo/compose.yaml run --rm oracle-init
+docker compose -f signal-demo/compose.yaml exec -T --user oracle -e DEMO_ENABLE_HNSW_INDEX=true \
+  oracle bash /demo/init.sh --local
 ```
 
 ## Run and present the scenario
@@ -132,10 +138,10 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | Setting | Default or use |
 | --- | --- |
 | `DEMO_ENABLE_ANN` | `true`. Enables the application's Oracle nearest-neighbor query and the matching demo check. Set `false` before starting the service and dashboard for an embedding-only demo. |
-| `DEMO_ENABLE_HNSW_INDEX` | `false`. Set `true` for `oracle-init` after enabling the vector pool to install an HNSW index. |
+| `DEMO_ENABLE_HNSW_INDEX` | `false`. Pass `-e DEMO_ENABLE_HNSW_INDEX=true` to the initializer's `docker compose exec` command after enabling the vector pool. |
 | `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/graph-quickstart:latest`. Pin a suitable build for your platform and verify the database version. |
 | `DEMO_ORACLE_DATA_VOLUME` | Defaults to `<project>_oracle-quickstart-data`. Pair an explicit volume with the image variant that created it. |
-| `DEMO_ORACLE_BIND_IP` | `127.0.0.1` by default for local-only Oracle access. |
+| `DEMO_ORACLE_BIND_IP` | `0.0.0.0` by default. Set `127.0.0.1` for local-only Oracle access. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |

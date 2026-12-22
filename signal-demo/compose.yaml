@@ -52,10 +52,13 @@ services:
     image: "${DEMO_ORACLE_IMAGE:-container-registry.oracle.com/database/graph-quickstart:latest}"
     environment:
       ORACLE_PWD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
+      DEMO_ORACLE_APP_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
     ports:
       - "${DEMO_ORACLE_BIND_IP:-0.0.0.0}:${DEMO_ORACLE_PORT:-1521}:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
+      - &oracle-init-script ./docker/oracle/init.sh:/demo/init.sh:ro
+      - &oracle-init-sql ../signal-oracle/src/main/resources/oracle:/demo/sql:ro
     healthcheck:
       test: ["CMD", "/opt/oracle/checkDBStatus.sh"]
       start_period: 90s
@@ -107,8 +110,8 @@ services:
       DEMO_ORACLE_APP_PASSWORD: "${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}"
       DEMO_ENABLE_HNSW_INDEX: "${DEMO_ENABLE_HNSW_INDEX:-false}"
     volumes:
-      - ./docker/oracle/init.sh:/demo/init.sh:ro
-      - ../signal-oracle/src/main/resources/oracle:/demo/sql:ro
+      - *oracle-init-script
+      - *oracle-init-sql
     depends_on:
       oracle:
         condition: service_healthy

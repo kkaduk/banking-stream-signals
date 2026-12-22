@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-admin_password=${DEMO_ORACLE_ADMIN_PASSWORD:?Set a demo Oracle administrator password}
 app_password=${DEMO_ORACLE_APP_PASSWORD:?Set a demo Oracle application password}
 enable_hnsw=${DEMO_ENABLE_HNSW_INDEX:-false}
+passwords=("$app_password")
+if [[ "${1:-}" == --local ]]; then
+    admin_connect='CONNECT / AS SYSDBA'
+    shift
+else
+    admin_password=${DEMO_ORACLE_ADMIN_PASSWORD:?Set a demo Oracle administrator password}
+    passwords+=("$admin_password")
+    admin_connect="CONNECT sys/\"$admin_password\"@//oracle:1521/FREE AS SYSDBA"
+fi
 mode=${1:-install}
-for password in "$admin_password" "$app_password"; do
+for password in "${passwords[@]}"; do
     if ! [[ "$password" =~ ^[A-Za-z0-9_#-]{8,30}$ ]]; then
         printf '%s\n' 'Use 8–30 ASCII letters, digits, underscores, hashes, or hyphens for the demo Oracle passwords.' >&2
         exit 2
@@ -16,7 +24,7 @@ if [[ "$enable_hnsw" != true && "$enable_hnsw" != false ]]; then
     exit 2
 fi
 if (( $# > 1 )) || [[ "$mode" != install && "$mode" != prepare-vector ]]; then
-    printf '%s\n' 'Usage: init.sh [install|prepare-vector]' >&2
+    printf '%s\n' 'Usage: init.sh [--local] [install|prepare-vector]' >&2
     exit 2
 fi
 
@@ -95,7 +103,7 @@ sqlplus -s -L /nolog > "$log" 2>&1 <<SQL || status=$?
 WHENEVER OSERROR EXIT FAILURE
 WHENEVER SQLERROR EXIT FAILURE ROLLBACK
 SET ECHO OFF VERIFY OFF DEFINE OFF
-CONNECT sys/"$admin_password"@//oracle:1521/FREE AS SYSDBA
+$admin_connect
 @"$ddl"
 EXIT SUCCESS
 SQL
