@@ -53,6 +53,20 @@ docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
+### Recover from a Graph Quickstart startup failure
+
+Graph Quickstart uses Oracle Database Free Lite. Oracle calls for separate data volumes for the Full and Lite images. The default `bankstream-demo_oracle-quickstart-data` volume gives Quickstart a fresh database and preserves the earlier `bankstream-demo_oracle-data` volume. The existing Kafka topics and Flink checkpoints remain available. On a new Oracle database, the projection starts from the earliest retained Kafka offsets. [Oracle Graph Quickstart](https://docs.oracle.com/en/database/oracle/property-graph/26.4/spgdg/running-oracle-graph-quickstart-container-image.html) · [Oracle Full and Lite volume guidance](https://container-registry.oracle.com/ords/ocr/ba/database/free)
+
+If Oracle startup fails with `ORA-00600` and `libshpkavx2.so` after switching from Full, recreate the Oracle container with the new default volume and initialize the demo schema after it becomes healthy.
+
+```bash
+docker compose -f signal-demo/compose.yaml up -d --force-recreate --wait --wait-timeout 360 oracle &&
+docker compose -f signal-demo/compose.yaml run --rm oracle-init &&
+docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
+```
+
+If the library error also occurs on the dedicated Quickstart volume, use the previously working Full image tag or digest together with its original volume. Keep both overrides set for Oracle startup and schema initialization. For the default Compose project, the original volume is `bankstream-demo_oracle-data`.
+
 ### Enable an HNSW index
 
 The optional HNSW path uses an Oracle vector pool configured at startup. Run `prepare-vector` to configure the demo instance if its pool is disabled. Restart Oracle if the command reports that it saved the setting, then wait for Oracle to become healthy before installing the index. [Oracle vector memory configuration](https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/size-vector-pool.html)
@@ -120,6 +134,7 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | `DEMO_ENABLE_ANN` | `true`. Enables the application's Oracle nearest-neighbor query and the matching demo check. Set `false` before starting the service and dashboard for an embedding-only demo. |
 | `DEMO_ENABLE_HNSW_INDEX` | `false`. Set `true` for `oracle-init` after enabling the vector pool to install an HNSW index. |
 | `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/graph-quickstart:latest`. Pin a suitable build for your platform and verify the database version. |
+| `DEMO_ORACLE_DATA_VOLUME` | Defaults to `<project>_oracle-quickstart-data`. Pair an explicit volume with the image variant that created it. |
 | `DEMO_ORACLE_BIND_IP` | `127.0.0.1` by default for local-only Oracle access. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |

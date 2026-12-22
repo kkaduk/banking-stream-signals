@@ -189,4 +189,5 @@ services:
 volumes:
   kafka-data:
   oracle-data:
+    name: "${DEMO_ORACLE_DATA_VOLUME:-${COMPOSE_PROJECT_NAME}_oracle-quickstart-data}"
   flink-checkpoints:
