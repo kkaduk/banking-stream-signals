@@ -22,7 +22,7 @@ passwords=("$app_password")
 if [[ "$local_admin" == true ]]; then
     admin_connect='CONNECT / AS SYSDBA'
 else
-    admin_password=${DEMO_ORACLE_ADMIN_PASSWORD:?Set a demo Oracle administrator password}
+    admin_password=${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}
     passwords+=("$admin_password")
     admin_connect="CONNECT sys/\"$admin_password\"@//oracle:1521/FREE AS SYSDBA"
 fi
