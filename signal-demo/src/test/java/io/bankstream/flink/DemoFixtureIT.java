@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.bankstream.contracts.CoverageIssue;
 import io.bankstream.contracts.GraphEdge;
+import io.bankstream.contracts.InputDecision;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
@@ -33,7 +35,8 @@ import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Test;
 
 class DemoFixtureIT {
-    private record Results(List<Signal> online, Map<String, GraphEdge> currentEdges, int canonicalCount) {}
+    private record Results(List<Signal> online, Map<String, GraphEdge> currentEdges, int canonicalCount,
+                           List<InputDecision> decisions, List<CoverageIssue> issues) {}
 
     private static Results run(List<TransactionEvent> transactions) throws Exception {
         List<KafkaInput> input = transactions.stream()
@@ -54,6 +57,8 @@ class DemoFixtureIT {
 
         List<Signal> online = new ArrayList<>();
         Map<String, GraphEdge> currentEdges = new HashMap<>();
+        List<InputDecision> decisions = new ArrayList<>();
+        List<CoverageIssue> issues = new ArrayList<>();
         int canonicalCount = 0;
         try (CloseableIterator<KafkaEvent> records = output.executeAndCollect()) {
             while (records.hasNext()) {
@@ -66,12 +71,13 @@ class DemoFixtureIT {
                                 incoming.revision() > earlier.revision() ? incoming : earlier);
                     }
                     case Topics.TRANSACTIONS -> canonicalCount++;
-                    case Topics.DECISIONS, Topics.REPAIRS -> { }
+                    case Topics.DECISIONS -> decisions.add(Json.read(record.value, InputDecision.class));
+                    case Topics.REPAIRS -> issues.add(Json.read(record.value, CoverageIssue.class));
                     default -> throw new AssertionError("Unexpected demo output topic: " + record.topic);
                 }
             }
         }
-        return new Results(online, currentEdges, canonicalCount);
+        return new Results(online, currentEdges, canonicalCount, decisions, issues);
     }
 
     @Test
@@ -108,12 +114,32 @@ class DemoFixtureIT {
     }
 
     @Test
+    void tracesRevisionExampleFromTheDashboard() throws Exception {
+        try (var stream = getClass().getResourceAsStream("/web/revisions.jsonl")) {
+            var result = run(new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines()
+                    .map(line -> Json.read(line, TransactionEvent.class)).toList());
+            assertEquals(List.of("ACCEPTED", "DUPLICATE", "CONFLICT", "ACCEPTED", "STALE"),
+                    result.decisions().stream().map(InputDecision::outcome).toList());
+            assertEquals(List.of("CONFLICT", "CORRECTION"),
+                    result.issues().stream().map(CoverageIssue::reason).toList());
+            assertEquals(2, result.canonicalCount());
+            assertEquals(1, result.currentEdges().size());
+            assertFalse(result.currentEdges().values().iterator().next().active());
+        }
+    }
+
+    @Test
     void exercisesEverySignalFamilyWithTheDemoTransactions() throws Exception {
         Scenario demo = Scenario.create("demo-test", Instant.parse("2026-04-04T10:00:00Z"));
         Results result = run(demo.transactions());
         List<Signal> online = result.online();
         Map<String, GraphEdge> currentEdges = result.currentEdges();
         assertEquals(24, result.canonicalCount());
+        assertEquals(Map.of("ACCEPTED", 24L, "DUPLICATE", 1L), result.decisions().stream()
+                .collect(Collectors.groupingBy(InputDecision::outcome, Collectors.counting())));
+        assertEquals(21, result.decisions().stream().filter(InputDecision::firstPosted).count());
+        assertTrue(result.issues().stream().anyMatch(issue -> issue.reason().equals("CORRECTION")
+                && issue.affectedKey().equals("demo-test~reversal") && issue.throughMs() - issue.fromMs() == 15000));
         assertEquals(Set.copyOf(Scenario.ONLINE_ALGORITHMS),
                 online.stream().map(Signal::algorithm).collect(Collectors.toSet()));
         assertTrue(online.stream().anyMatch(signal -> "TWO_HOP_RELAY:PLN".equals(signal.scope())));

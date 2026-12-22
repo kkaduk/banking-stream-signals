@@ -17,8 +17,8 @@ Use this guide to reproduce a result, read every stage and decide what to check 
 Banking stream signals                            Flink jobs   Service metrics
 Transaction Stream Lab                          Run guided scenario / Stop run
 Run status and message       Published    Canonical    Observations    Producer rate
-Transaction input       |    Overview          Flink      Pipeline      Oracle graph
-Generate                |    Kafka input       Flink detection         Oracle graph
+Transaction input       |    Overview    Flink    Pipeline    Coverage    Oracle graph
+Generate                |    Kafka input     Coverage    Flink detection   Oracle graph
 Single JSON             |    Partition activity     or    stage counters and jobs
 JSON Lines              |    Observed signals      or    observation rows
 Form feedback           |    Service status and progress on Overview
@@ -28,7 +28,7 @@ Input transaction sample                         Run ID and latest input time
 1. **Check the system.** Open Overview. The service line reports connectivity and readiness. Inspect both running Flink jobs, `bankstream-transaction-signals` and `bankstream-feature-view`. Reaching the job overview with no matching jobs proves only that the Flink endpoint responded. Open **Flink jobs** to inspect actual checkpoint progress. **Service metrics** opens process-wide counters.
 2. **Choose the experiment.** Run the guided scenario for broad coverage, Generate for load shape, Single JSON for an individual revision or JSON Lines for relationships between payments. Separate isolated submissions get different namespaces. Put interacting payments in one file.
 3. **Read across the top.** Published counts acknowledged input records. Canonical counts accepted revisions seen downstream. Observations counts satisfied checks. Producer rate is an average over publication. Those four numbers answer different questions.
-4. **Read down the right side.** The three stage buttons change tabs. The partition bars compare raw sends. The signal buttons and check rows open samples. The horizontal progress bar means check coverage for a guided run and publication progress otherwise. A full custom bar can precede every graph result.
+4. **Read down the right side.** The four stage buttons change tabs. The partition bars compare raw sends. The signal buttons and check rows open samples. The horizontal progress bar means check coverage for a guided run and publication progress otherwise. A full custom bar can precede every graph result.
 5. **Inspect one row.** Read subject and scope, time, units and truncation. Expand Raw evidence and record ID, revision, active flag and evidence IDs. Compare these with the bottom input table. Use the full prefixed IDs for API and database reads.
 6. **Check the decision boundary.** A pattern can justify opening a case. Verify account purpose, direction, ownership and corrections before taking action. Multiple outputs can describe the same money.
 
@@ -50,6 +50,7 @@ Assume all four unique postings are eligible and in one pane, no other traffic f
 
 | Display | Expected value | Explanation |
 | --- | --- | --- |
+| Decisions / First posts / Coverage issues | 5 / 4 / 0 | Open Coverage to see four accepted postings and one duplicate. The independent audit covers all runs. |
 | Published / Canonical / Rejected | 5 / 4 / 0 | A duplicate is skipped without becoming a rejection. Closing markers are separate. |
 | Edge changes | 7 | Four transfers plus three card associations. None is a device link. |
 | Bounded adjacency | 4 | Four different senders each acquire one new retained recipient. |

@@ -11,6 +11,7 @@ const stateLabels = {
   CANCELLED: "Stopped", CANCELLING: "Stopping", STOPPING: "Stopping"
 };
 const topics = {
+  decisions: "transactions.decisions.v1", repairs: "signals.repair.v1",
   canonical: "transactions.canonical.v1", edges: "graph.edges.v1", online: "signals.online.v1",
   graph: "signals.graph.v1", features: "signals.features.v1", rejected: "transactions.rejected.v1"
 };
@@ -20,11 +21,14 @@ const presetValues = {
   "high-load": {count: 100000, rate: 0, distribution: "ZIPF", mode: "EVEN", accounts: 2000}
 };
 const stageDescriptions = {
+  Coverage: "Trace each input through Flink and see which time intervals need review.",
   Flink: "Inspect the patterns and features emitted by the online detectors.",
   Pipeline: "Trace records through publication, canonicalization, graph updates, and materialized features.",
   Oracle: "Inspect the Oracle graph computations started by observed seed signals."
 };
 const explanations = {
+  DECISIONS: "Accepted revisions update the canonical stream. Only the first eligible posting enters first-post detectors. Duplicate means an identical retry, conflict means changed data at the same revision, and stale means an older revision. Late revisions still update the graph. Invalid records have no usable transaction.",
+  REPAIRS: "A correction can change graph edges while earlier detector evidence stays in history. A conflict flags two different versions at the same revision. Late data, missing predecessors and detector limits can also leave gaps. Use the affected key, reference and UTC interval to investigate.",
   RAW_INPUT: "Kafka acknowledgements count user transactions accepted by the broker. The partition counts show where those transactions were routed.",
   REJECTIONS: "When a transaction is too late for online processing or malformed, the pipeline can publish a rejection with a reason and the Kafka source position.",
   CANONICAL: "A canonical record is an accepted transaction revision. Identical retries may be removed, and invalid or late records can appear on the rejection topic.",
@@ -104,6 +108,12 @@ function evidenceFor(id) {
     return {note, metrics: signal.features, payload: signal};
   }
   switch (id) {
+    case "DECISIONS":
+      return {note: "Sample of up to 40 decisions in arrival order. The position identifies the raw Kafka input.",
+        metrics: view.coverage.outcomes, payload: view.coverage.decisions};
+    case "REPAIRS":
+      return {note: "Up to 40 coverage issues from this run. Totals include all matching notices.",
+        metrics: view.coverage.reasons, payload: view.coverage.issues};
     case "RAW_INPUT":
       return {note: "Producer delivery totals for this run.", metrics: {
         acknowledged: view.published, bytes: view.metrics?.publishedBytes ?? 0
@@ -165,7 +175,9 @@ function renderDetail() {
   if (selectedJob || !view) return;
   const check = observationChecks().find(({id}) => id === selected);
   if (!check) return;
-  const evidence = check.observed ? evidenceFor(check.id) : null;
+  const hasSample = (check.id === "DECISIONS" && view.coverage.decisions.length)
+    || (check.id === "REPAIRS" && view.coverage.issues.length);
+  const evidence = check.observed || hasSample ? evidenceFor(check.id) : null;
   const key = JSON.stringify([view.runId, check, evidence]);
   if (key === detailKey) return;
   detailKey = key;
@@ -180,6 +192,14 @@ function renderDetail() {
   if (check.id === "EDGE_CDC" || check.id === "ORACLE_GRAPH") {
     renderDetailTable(["From", "To", "Relationship", "State"], (evidence?.payload ?? []).map((edge) =>
       [edge.sourceId, edge.targetId, edge.relationship, edge.active ? "Active" : "Inactive"]));
+  } else if (check.id === "DECISIONS") {
+    renderDetailTable(["Transaction", "Rev", "Status", "Minor units", "Outcome", "First post", "Position"],
+      view.coverage.decisions.map(({transaction: tx, outcome, firstPosted, position}) =>
+        [tx?.transactionId, tx?.revision, tx?.status, tx?.amountMinor, outcome, firstPosted ? "Yes" : "No", position]));
+  } else if (check.id === "REPAIRS") {
+    renderDetailTable(["Reason", "Affected key", "From (UTC)", "Through (UTC)", "Reference"],
+      view.coverage.issues.map((issue) => [issue.reason, issue.affectedKey,
+        new Date(issue.fromMs).toISOString(), new Date(issue.throughMs).toISOString(), issue.reference]));
   } else if (check.id === "REJECTIONS") {
     renderDetailTable(["Kafka source position", "Reason"], (view.rejections ?? []).map((entry) => [entry.position, entry.reason]));
   } else {
@@ -267,27 +287,72 @@ function checkStatus(check) {
   return view.metrics?.mode === "GUIDED" && view.state === "INCOMPLETE" ? "Missing" : "No match";
 }
 
+function renderMonitor() {
+  const panel = byId("service-monitor");
+  const audit = stage === "Coverage";
+  panel.hidden = !audit && stage !== "Oracle";
+  if (panel.hidden) return;
+  const metrics = system?.metrics ?? {};
+  const scan = metrics.bank_signals_audit_scan_epoch;
+  const values = audit ? {
+    unverified_offsets: metrics.bank_signals_audit_offsets_remaining,
+    open_issues: metrics.bank_signals_repair_open
+  } : {
+    barrier_waits: metrics.bank_signals_graph_barrier_waits_total,
+    seeds_staged: metrics.bank_signals_graph_seeds_staged_total,
+    results_published: metrics.bank_signals_graph_outbox_published_total
+  };
+  const status = byId("monitor-status");
+  const missing = Object.values(values).every(value => value == null);
+  const stale = scan > 0 && Date.now() / 1000 - scan > 180;
+  setText(byId("monitor-title"), audit ? "Independent Oracle audit" : "Graph worker");
+  status.dataset.warning = String(missing || (audit && (!scan || stale)));
+  setText(status, missing ? "Service metrics unavailable. Check signal-service and its metrics endpoint."
+    : !audit ? "Totals since signal-service started."
+    : !scan ? "Waiting for the first audit scan."
+    : (stale ? "Scan overdue · " : "Last scan · ") + new Date(scan * 1000).toLocaleString());
+  byId("monitor-values").replaceChildren(...metricTiles(Object.fromEntries(
+    Object.entries(values).map(([name, value]) => [name, value ?? "—"]))));
+  setText(byId("monitor-guide"), audit
+    ? "The audit compares committed Kafka inputs and signals with Oracle receipts. Offsets can fall to zero while earlier issues remain open. A dash means the measurement is unavailable."
+    : "The worker waits for projected edges before processing seeds. One staged seed can produce several results through the Oracle outbox. Watch whether publications advance as waits rise.");
+}
+
 function renderStage() {
   const overview = stage === "Overview";
   byId("panel-Overview").hidden = !overview;
   byId("panel-observations").hidden = overview;
   tabs.forEach((tab) => tab.setAttribute("aria-pressed", String(tab.dataset.stage === stage)));
   renderJobs();
+  renderMonitor();
   if (!view || overview) return;
-  setText(byId("stage-title"), stage === "Oracle" ? "Oracle graph observations" : stage + " observations");
+  setText(byId("stage-title"), stage === "Coverage" ? "Decisions and coverage" : stage === "Oracle" ? "Oracle graph observations" : stage + " observations");
   setText(byId("stage-description"), stageDescriptions[stage]);
   document.querySelectorAll("[data-explanation]").forEach((panel) => { panel.hidden = panel.dataset.explanation !== stage; });
   const checks = observationChecks().filter((check) => check.stage === stage);
   const stageCounters = {
+    Coverage: {published: view.published, decisions: outputs(topics.decisions),
+      first_posts: view.coverage.firstPosts, coverage_issues: outputs(topics.repairs)},
     Flink: {online_signals: outputs(topics.online), canonical_revisions: view.canonical,
       watermark_markers: (view.metrics?.observedClocks ?? 0) + " / " + (view.metrics?.expectedClocks ?? 0)},
     Pipeline: {published: view.published, canonical: view.canonical, rejected: outputs(topics.rejected),
       edge_changes: outputs(topics.edges), feature_vectors: outputs(topics.features)},
     Oracle: {graph_signals: outputs(topics.graph), sampled_edges: view.oracleEdges.length}
   }[stage];
-  const key = JSON.stringify([stage, view.state, checks, stageCounters, view.metrics?.algorithms]);
+  const key = JSON.stringify([stage, view.state, checks, stageCounters, view.metrics?.algorithms, view.coverage.outcomes]);
   if (key === checkKey) return;
   checkKey = key;
+  byId("revision-example").hidden = stage !== "Coverage";
+  const mix = byId("decision-mix");
+  mix.hidden = stage !== "Coverage" || !outputs(topics.decisions);
+  if (!mix.hidden) {
+    mix.replaceChildren(...Object.entries(view.coverage.outcomes).sort().map(([outcome, count]) => {
+      const badge = document.createElement("span");
+      badge.dataset.outcome = outcome;
+      badge.textContent = outcome + " · " + format(count);
+      return badge;
+    }));
+  }
   byId("stage-details").replaceChildren(...metricTiles(stageCounters));
   const focused = document.activeElement?.dataset.check;
   const rows = checks.map((check) => {
@@ -318,6 +383,9 @@ function renderOverview() {
   const onlineCount = outputs(topics.online);
   const graphCount = outputs(topics.graph);
   setText(byId("stage-kafka"), received ? format(received) + " acknowledged" : "Ready for events");
+  setText(byId("stage-coverage"), outputs(topics.decisions) || outputs(topics.repairs)
+    ? format(outputs(topics.decisions)) + " decisions · " + format(outputs(topics.repairs)) + " issues"
+    : "Waiting for decisions");
   setText(byId("stage-flink"), onlineCount ? format(onlineCount) + " online signals" : "Waiting for evidence");
   setText(byId("stage-oracle"), graphCount ? format(graphCount) + " graph signals" : "Waiting for graph work");
   const counts = view.metrics?.partitions ?? {};
@@ -343,7 +411,7 @@ function renderOverview() {
     });
     byId("partition-activity").replaceChildren(...rows);
   }
-  const observed = view.checks.filter((check) => check.observed && check.stage !== "Pipeline");
+  const observed = view.checks.filter((check) => check.observed && ["Flink", "Oracle"].includes(check.stage));
   const overview = byId("overview-signals");
   const observations = JSON.stringify(observed);
   if (overview.dataset.observations === observations) return;
@@ -397,7 +465,7 @@ function renderInput() {
 
 function updateRunControls() {
   const active = activeStates.has(view?.state);
-  for (const id of ["run", "generate", "send-transaction", "upload-jsonl"]) byId(id).disabled = requestPending || active;
+  for (const id of ["run", "run-revisions", "generate", "send-transaction", "upload-jsonl"]) byId(id).disabled = requestPending || active;
   byId("stop").hidden = !active;
   byId("stop").disabled = requestPending || view?.state === "STOPPING" || view?.state === "CANCELLING";
 }
@@ -460,12 +528,17 @@ async function refreshSystem() {
     const jobs = system.flink?.jobs ?? [];
     setText(byId("system-flink"), system.flink?.reachable ?
       (jobs.length ? jobs.map((job) => job.name + " · " + job.state).join(" / ") : "Flink reachable · no jobs returned") : "Flink unavailable");
-    setText(byId("system-oracle"), system.oracle?.reachable ? "Oracle service healthy" : "Oracle service unavailable");
+    const readiness = {UP: "Signal service and Oracle ready", DOWN: "Signal service not ready · check Oracle and service logs",
+      UNREACHABLE: "Signal service unreachable · Oracle status unknown"};
+    setText(byId("system-oracle"), readiness[system.oracle?.readiness] ?? "Oracle readiness unknown");
     byId("system-flink").dataset.connected = Boolean(system.flink?.reachable);
     byId("system-oracle").dataset.connected = Boolean(system.oracle?.reachable);
     renderOverview();
     renderJobs();
+    renderMonitor();
   } catch {
+    system = null;
+    renderMonitor();
     setText(byId("system-flink"), "Flink status unavailable");
     setText(byId("system-oracle"), "Oracle status unavailable");
     byId("system-flink").dataset.connected = false;
@@ -543,6 +616,15 @@ document.querySelectorAll("[data-preset]").forEach((button) => {
 });
 
 byId("run").addEventListener("click", () => send("/api/demo/run", "POST", "application/json", "{}"));
+byId("run-revisions").addEventListener("click", async () => {
+  try {
+    const example = await fetch("/revisions.jsonl");
+    if (!example.ok) throw new Error();
+    await send("/api/demo/jsonl?replay=true", "POST", "application/x-ndjson", await example.text());
+  } catch {
+    showMessage("The revision example could not be loaded.", true);
+  }
+});
 byId("stop").addEventListener("click", () => send("/api/demo/run", "DELETE"));
 byId("source-generator").addEventListener("submit", (event) => {
   event.preventDefault();

@@ -105,14 +105,30 @@ docker compose -f signal-demo/compose.yaml exec -T --user oracle -e DEMO_ENABLE_
   oracle bash /demo/init.sh --local
 ```
 
+## Update an existing demo dashboard
+
+If both Flink jobs and the service already run the backend with decision and repair topics, rebuild just the demo from the repository root. Finish any active run first. Restarting the dashboard clears its current sample.
+
+```bash
+mvn -pl signal-demo -am verify &&
+docker compose -f signal-demo/compose.yaml up -d --build --no-deps --wait demo
+```
+
+If only the new checks remain empty, verify the running Flink job emits `transactions.decisions.v1` and `signals.repair.v1`. The submission script skips active jobs with the same name. Follow the [upgrade guide](../docs/architecture/operations.md) for older deployments.
+
 ## Run and present the scenario
 
 1. Open the [demo dashboard](http://localhost:8082) and run the guided scenario. It publishes 25 synthetic lifecycle events and expects 24 canonical revisions after deduplication. In the **Flink** tab, open **Three-transfer cycle** to show the three transaction IDs and the timing and amount metrics.
 2. Select **Fan-in** and **Shared identifier** to show the hubs and the device shared by three payers. **Decline followed by a posted transfer** demonstrates event-time sequence matching. The **Two-hop neighborhood sketch** and **Time-bucketed Union-Find** show bounded graph evidence computed in Flink.
 3. Open **Oracle graph** to inspect taint, landmarks, personalized PageRank, temporal community labels, and structural embeddings. **Oracle nearest-neighbor distance** checks for a distance returned by the vector query. The two hubs provide comparable structures for the search.
 4. Open **Pipeline** to inspect the reversal’s transfer and device edge deactivations, the neighborhood returned by Oracle, the persisted graph signal, and a Kafka feature vector containing both online and Oracle evidence. The **Input transaction sample** panel shows the fixture that drove the results.
+5. Open **Coverage**. Find the duplicate among 25 input decisions and the 15-second correction interval for the reversal. Compare the 21 first posts with the 24 accepted revisions. The independent audit reports across all runs.
 
-With nearest-neighbor search enabled, the runner expects **25 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the nearest-neighbor distance, and five pipeline checks. With the distance check disabled, it expects 24. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
+With nearest-neighbor search enabled, the runner expects **27 checks**. This includes ten Flink signal types, the two-hop sketch, eight Oracle signal types, the nearest-neighbor distance, five pipeline checks and two coverage checks. With the distance check disabled, it expects 26. Use [Flink jobs](http://localhost:8081) to show the detector DAG and checkpoint progress and [service metrics](http://localhost:8086/actuator/prometheus) to inspect projection and graph processing.
+
+### Demonstrate a conflicting payment
+
+Choose **Coverage → Run revision example**. This publishes [five revisions and retries](src/main/resources/web/revisions.jsonl) through isolated JSON Lines replay. Open **Input decisions** and compare the two different amounts at revision 1. Flink retains the first amount, flags the conflict and accepts the reversal at revision 2. Expect two canonical revisions, one first post, one duplicate, one conflict and one stale submission. **Coverage issues** shows the conflict and correction. **Pipeline → Graph edge projection** shows the transfer and its deactivation. This small example has no graph seed.
 
 ### Generate a workload
 
@@ -137,7 +153,8 @@ Isolated replay is enabled by default. It scopes imported identifiers to the run
 - **Overview** shows publication progress, workload settings and broker partition distribution. Compare the configured distribution with the records actually sent to each partition.
 - **Flink** shows detector evidence from the committed online signals stream. Open an observation to inspect its evidence and interpretation, or open a Flink job to see cumulative operator metrics. These job counters cover all runs on that deployment. Event-time windows emit after their watermark advances. [Flink monitoring API](https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/ops/rest_api/)
 - **Pipeline** shows how published inputs flow into canonical records, graph edges and combined features. Deduplication, deactivation records and one-to-many signal generation can make counts differ by stage.
-- **Oracle graph** shows warm results produced after the graph worker has sampled projected edges. Each result depends on a qualifying upstream seed and the configured graph limits.
+- **Coverage** shows Flink decisions and coverage issues for this run. The separate audit panel shows the last scan, remaining offsets and open issues for the deployment.
+- **Oracle graph** shows graph worker counters across runs and warm results produced after the graph worker has sampled projected edges. Each result depends on a qualifying upstream seed and the configured graph limits.
 
 The guided scenario checks for a known set of outputs. Each custom run shows the evidence it actually produces. A custom distribution or file can legitimately produce few or no matches for a detector. The dashboard keeps bounded samples and counts. Use **Stop** to interrupt publishing or observation. Previously acknowledged transactions remain in Kafka.
 

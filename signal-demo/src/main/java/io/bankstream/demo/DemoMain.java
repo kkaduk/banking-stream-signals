@@ -26,6 +26,7 @@ public final class DemoMain {
     private static final String FLINK_PATH = "/api/demo/flink";
     private static final Map<String, String> ASSETS = Map.of(
             "/", "text/html; charset=utf-8",
+            "/revisions.jsonl", "application/x-ndjson",
             "/demo.js", "text/javascript; charset=utf-8",
             "/demo.css", "text/css; charset=utf-8");
 
@@ -65,6 +66,8 @@ public final class DemoMain {
         System.out.println(result.state() + "  " + result.message());
         System.out.printf("Run %s  Published %d  Canonical %d%n", result.runId(), result.published(),
                 result.canonical());
+        System.out.printf("Decisions %s  First posts %d  Coverage issues %s%n", result.coverage().outcomes(),
+                result.coverage().firstPosts(), result.coverage().reasons());
         result.checks().forEach(check -> {
             System.out.printf("%-8s %-8s %s%n", check.observed() ? "PASS" : "MISSING", check.stage(), check.label());
             if (result.signals().containsKey(check.id())) {

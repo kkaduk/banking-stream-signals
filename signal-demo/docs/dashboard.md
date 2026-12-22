@@ -32,7 +32,7 @@ The browser disables the run and submit buttons while a request or run is active
 | **Stopped** | The runner ended after a stop request or interruption. Already acknowledged records remain in Kafka. |
 | **Published** | Number of fixture or submitted records acknowledged by Kafka. The runner's extra per-partition closing markers have their own counters. The guided fixture's own clock transaction is included in its 25 inputs. |
 | **Canonical** | Number of accepted canonical transaction revisions captured for this run. Multiple increasing revisions of one transaction can count separately. A same-revision retry can make the count lower than Published. |
-| **Observations** | Number of observed checklist entries. Guided runs show observed over expected, typically 25 checks with nearest-neighbor search enabled or 24 with it disabled. Custom runs show the count alone. One checklist entry can represent many output records. |
+| **Observations** | Number of observed checklist entries. Guided runs show observed over expected, typically 27 checks with nearest-neighbor search enabled or 26 with it disabled. Custom runs show the count alone. One checklist entry can represent many output records. |
 | **Producer rate** | Average acknowledged records per second over the publication period. This measures the demo producer and broker acknowledgements. Flink processing speed, graph projection speed, and end-to-end delay have separate measurements. |
 
 Use the status text together with the counts. **Published** increasing while **Canonical** holds steady can occur while Flink is catching up or waiting for the next checkpoint to commit results. A single input can produce several edges and signals, so an output count can exceed the input count. In the guided scenario the duplicate explains the expected difference of one between Published and Canonical.
@@ -109,11 +109,12 @@ The observation tabs show different views of the same captured run. They remain 
 ### Overview
 
 - **Kafka input** opens Pipeline. Its count is the producer acknowledgements for the current run.
+- **Coverage** opens the input decisions and coverage issues for this run. Each decision belongs to a physical Kafka input. A single input can lead to several coverage issues.
 - **Flink detection** opens Flink. Its count is matched run records observed on `signals.online.v1`.
 - **Oracle graph** opens Oracle graph. Its count is matched run records on `signals.graph.v1`.
 - **Partition activity** shows zero-based raw topic partitions and the number of input records acknowledged on each. The largest count sets the scale of the bars. Compare the printed counts for absolute volume or ratios between runs. The chart measures publication routing rather than lag or detector occupancy.
 - **Observed signals** lists observed Flink and Oracle observation types for this run. Click a type to inspect the representative sample.
-- The **Flink** service indicator shows the accessibility of the job overview and the states of the demo jobs returned by Flink. **Oracle service healthy** means the Spring service's readiness endpoint returned `UP`. The indicator describes service readiness. A persisted signal lookup or neighborhood row gives record-level evidence.
+- The **Flink** service indicator shows the accessibility of the job overview and the states of the demo jobs returned by Flink. **Signal service and Oracle ready** means the Spring readiness endpoint returned `UP`. **Signal service not ready** means the endpoint returned HTTP 503 or reported `DOWN`. Check the service logs and database connection. **Signal service unreachable** means the dashboard received no HTTP response and cannot determine the database state. A persisted signal lookup or neighborhood row gives record-level evidence.
 - The progress bar shows the fraction of checklist observations for the guided run and the fraction of input records acknowledged for custom runs. A custom bar can reach 100% while downstream capture continues.
 
 ### Flink
@@ -140,11 +141,34 @@ The counters in this tab show **Published**, **Canonical**, **Rejected**, **Edge
 
 The two extra rows for acknowledgements and rejections appear in Pipeline but are outside the guided pass total. See the [processing and downstream reference](pipeline.md) to trace an edge publication, retraction, or feature snapshot through the topics.
 
+### Coverage
+
+**Published** counts acknowledged inputs. **Decisions** counts distinct raw positions for which the dashboard has received a committed decision. **First posts** counts decisions with `firstPosted=true`, which qualify for first-post detectors. **Coverage issues** counts matching review notices. Counts grow throughout capture. Each dialog retains the first 40 matching records in arrival order. The totals cover the entire capture.
+
+Open **Input decisions** and compare transaction ID, revision, status, amount in minor units, outcome, first-post eligibility and Kafka position. The colored badges count each observed outcome. Expand **Raw evidence** for the original transaction and the processing timestamp.
+
+| Outcome | Effect |
+| --- | --- |
+| `ACCEPTED` | Advances the canonical revision. A decline, authorization or reversal can be accepted without being a first post. |
+| `DUPLICATE` | An identical retry at the current revision leaves the canonical record unchanged. |
+| `CONFLICT` | A changed payload at the current revision raises a review notice. The original revision stands. |
+| `STALE` | A lower revision cannot replace the current one. |
+| `LATE` | The newer revision reaches canonical and graph processing. Online history excludes it and Flink emits a rejection and coverage issue. |
+| `INVALID` | Flink could not decode a usable transaction. The dashboard usually catches invalid JSON before Kafka publication. |
+
+**Coverage issues** lists the reason, affected key, UTC time interval and reference. For a lifecycle issue, match its reference to the position in **Input decisions**. Detector and feature limits can instead identify a transaction or signal. The guided run expects 24 accepted revisions, one duplicate and a `CORRECTION` for the reversed payment. The initial posting and its reversal are 15 seconds apart. A notice identifies work to investigate. The dashboard does not perform historical replay or close issues.
+
+**Run revision example** starts a separate isolated five-record run. Follow the payment from `ACCEPTED` to `DUPLICATE`, `CONFLICT`, `ACCEPTED` and `STALE`. The two accepted revisions create then deactivate the transfer. Reopening the older revision leaves the edge inactive.
+
+**Independent Oracle audit** covers all runs. **Last scan** is the service scan timestamp in local browser time. The dashboard flags scans older than three minutes. **Unverified offsets** measures the distance remaining in the audit of committed raw and signal partitions. **Open issues** comes from Oracle's open repair view and can include earlier runs. Zero offsets can coexist with open issues. Missing readings display a dash. These values do not determine guided completion.
+
 ### Oracle graph
 
 **Graph signals** counts matched graph-topic records. **Sampled edges** counts the API neighborhood rows the dashboard captured. These values refer to different operations. One seed can produce a summary and multiple target observations. The API sample is a verification query for a subject. Each graph detector can work from its own bounded neighborhood at the seed's event time.
 
 Open a graph row to inspect the seed or target subject, scope, coverage, evidence IDs, and metrics. Compare taint scores and PageRank ranks within the same seed and sample. Read landmark distance in hops, temporal label outputs in their local graph context, and nearest-neighbor distance as vector similarity. The structural embedding computes the graph vector. The nearest-neighbor row is based on a distance field in the embedding signal. A lower distance indicates more similar vectors for the selected comparison. Treat every output as detector evidence for downstream evaluation. [Oracle detector reference](oracle-detectors.md)
+
+**Graph worker** shows service totals since startup. **Barrier waits** counts polls blocked while Oracle catches up with the required graph edges. **Seeds staged** counts seed analyses committed to Oracle. **Results published** counts outbox records acknowledged by Kafka and marked published. One seed can produce multiple results. If waits keep growing while staging stalls, inspect the edge projection and quarantine. These totals update even after the current run finishes.
 
 ## Evidence dialogs and input sample
 
@@ -173,11 +197,11 @@ The header icon, decorative tracks, arrows and accent colors help locate control
 | Element or symptom | What the implementation actually does |
 | --- | --- |
 | Status message and feedback beneath the input | Run status comes from the shared server snapshot. Form feedback describes the last local request. A conflict response means another run holds the server. Reconnecting can leave previously rendered numbers on screen. |
-| Three stage cards, colored bars and **Observed signals** buttons | Stage cards switch panels. A bar is scaled against the largest acknowledged partition count in this run. The list includes successful non-Pipeline checks only. Empty partition metadata can indicate a failed broker lookup. |
+| Four stage cards, colored bars and **Observed signals** buttons | Stage cards switch panels. A bar is scaled against the largest acknowledged partition count in this run. The list includes observed Flink and Oracle signals only. Empty partition metadata can indicate a failed broker lookup. |
 | **How to read this tab** and explanation under a check | These are static help texts. The actual values come from the captured payload. Selecting a pending check can show help before evidence exists. |
 | Number tiles, status text and **Raw evidence** | The browser displays the first ten metric fields and formats numbers to at most four fractional digits. Expand JSON to see more precision and fields. A displayed zero can be a rounded value. Empty checks have no raw payload. |
 | **From**, **To**, **Relationship**, **State** | Endpoints and relationship type describe an observed edge. Inactive deactivates the given edge ID at that revision. The same two endpoints can still have other active edges. |
-| **Kafka source position**, **Reason** | Use topic, partition and offset to retrieve a retained source message. The lab follows raw rejections only. Projection quarantine is a separate topic. Up to 40 raw rejections and 40 distinct custom edge revisions are sampled. |
+| **Kafka source position**, **Reason** | Use topic, partition and offset to retrieve a retained source message. The rejection row follows raw rejections only. Projection quarantine is a separate topic. Up to 40 raw rejections and 40 distinct custom edge revisions are sampled. |
 | **Transaction**, **Rev**, **From**, **To** | The original transaction token and its lifecycle revision, followed by sender and receiver account tokens. The browser shortens the run prefix. These fields do not establish legal ownership. |
 | **Amount**, **Status**, **Event time** | The browser formats minor units using the currency's display precision. Status is the submitted lifecycle state. Time is ISO UTC, possibly shifted for replay. Card, IP, device and merchant tokens are not columns in this table. |
 | Footer and progress | The footer timestamp is the largest input event time captured so far, including the guided clock where present. It is neither the last checkpoint nor a database freshness guarantee. |
@@ -188,17 +212,18 @@ The browser requests the current run again about one second after each response 
 
 | Browser request | Action |
 | --- | --- |
+| `GET /revisions.jsonl` | Load the five example records for isolated replay through the JSON Lines endpoint. |
 | `GET /api/demo/run` | Read the latest run. A pending browser submission temporarily suppresses status refresh. |
 | `POST /api/demo/run`, `DELETE /api/demo/run` | Start the guided fixture or request cancellation. |
 | `POST /api/demo/generate` | Submit generator count, account population, seed, distribution, pacing and partition strategy. |
 | `POST /api/demo/transaction?replay=true`, `POST /api/demo/jsonl?replay=true` | Send a JSON object or a newline-delimited body. Clearing replay sends `false`. |
-| `GET /api/demo/system`, `GET /api/demo/flink?job=…` | Read cached service status and partition metadata or fetch an individual job snapshot. |
+| `GET /api/demo/system`, `GET /api/demo/flink?job=…` | Read cached readiness, service metrics and partition metadata or fetch an individual job snapshot. |
 
 See the [browser renderer](../src/main/resources/web/demo.js), [capture logic](../src/main/java/io/bankstream/demo/DemoEvidence.java) and [service probes](../src/main/java/io/bankstream/demo/DemoSystem.java).
 
 ## Guided reading sequence
 
-1. Run the fixture and watch **Published** and **Canonical**. The expected 25-to-24 difference demonstrates deduplication.
+1. Run the fixture and watch **Published** and **Canonical**. The expected 25-to-24 difference demonstrates deduplication. Open **Coverage** to locate the duplicate and reversal notice.
 2. Open **Overview** and review the partition counts. Guided input is deliberately sent through one raw partition. The Flink tab shows the additional closing markers used across the broker's partitions.
 3. Open **Flink → Three-transfer cycle**. Read the evidence IDs in order and compare them with the relevant entries in the input sample. Revisit **Fan-in** to see an example of a windowed account-level result.
 4. Open **Pipeline → Transfer and device edge deactivations**. Match the inactive edge records to the reversed transaction. Open **Oracle property graph query** to view the returned neighborhood.

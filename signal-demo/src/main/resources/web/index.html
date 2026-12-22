@@ -117,6 +117,7 @@
           <button type="button" class="tab" data-stage="Overview" aria-pressed="true">Overview</button>
           <button type="button" class="tab" data-stage="Flink" aria-pressed="false">Flink</button>
           <button type="button" class="tab" data-stage="Pipeline" aria-pressed="false">Pipeline</button>
+          <button type="button" class="tab" data-stage="Coverage" aria-pressed="false">Coverage</button>
           <button type="button" class="tab" data-stage="Oracle" aria-pressed="false">Oracle graph</button>
         </div>
         <div id="panel-Overview" class="view-panel">
@@ -124,6 +125,9 @@
           <div class="step-grid" aria-label="Data flow">
             <button type="button" class="step step-kafka" data-open-stage="Pipeline">
               <span class="step-symbol" aria-hidden="true">≋</span><span><strong>Kafka input</strong><small id="stage-kafka">Ready for events</small></span><span class="step-arrow" aria-hidden="true">↗</span>
+            </button>
+            <button type="button" class="step step-coverage" data-open-stage="Coverage">
+              <span class="step-symbol" aria-hidden="true">✓</span><span><strong>Coverage</strong><small id="stage-coverage">Waiting for decisions</small></span><span class="step-arrow" aria-hidden="true">↗</span>
             </button>
             <button type="button" class="step step-flink" data-open-stage="Flink">
               <span class="step-symbol" aria-hidden="true">⚡</span><span><strong>Flink detection</strong><small id="stage-flink">Waiting for evidence</small></span><span class="step-arrow" aria-hidden="true">↗</span>
@@ -145,10 +149,23 @@
           <div class="panel-heading"><div><h2 id="stage-title">Flink observations</h2><p id="stage-description">Detector evidence appears after Flink observes a matching event-time pattern.</p></div></div>
           <div class="tab-explanation" data-explanation="Flink"><strong>How to read this tab</strong><p>Online signals record a matched event-time pattern. A windowed detector can publish after the watermark passes the end of its window. Open a row to inspect the scope, input IDs, and resulting metrics.</p></div>
           <div class="tab-explanation" data-explanation="Pipeline" hidden><strong>How to read this tab</strong><p>Published records show the producer input. Canonical revisions reflect validation and deduplication. Edge changes show graph updates, while feature vectors combine evidence for a subject.</p></div>
+          <div class="tab-explanation" data-explanation="Coverage" hidden><strong>How to read this tab</strong><p>Each Kafka input gets a Flink decision. A retry can explain why fewer revisions reached the graph. A coverage issue marks evidence to review or replay. It does not mean fraud or confirm a completed repair.</p></div>
           <div class="tab-explanation" data-explanation="Oracle" hidden><strong>How to read this tab</strong><p>Graph signals describe patterns in the neighborhood of a detector seed. Follow the scope and evidence IDs to interpret propagation, connectivity, or nearest-neighbor distance. A signal can arrive after the online finding that triggered it.</p></div>
           <div id="stage-details" class="stage-details" aria-label="Stage counters"></div>
+          <div id="decision-mix" aria-label="Decision outcomes for this run" hidden></div>
           <div id="flink-jobs" class="stage-jobs" aria-label="Flink job operators" hidden></div>
           <ul id="checks" aria-label="Observation evidence"></ul>
+          <section class="subpane" id="revision-example" hidden>
+            <div class="subpane-head"><h3>Follow one payment</h3><span>5 inputs</span></div>
+            <p>Post a payment, retry it, change its amount at the same revision, reverse it, then resend the old revision. Open Input decisions to see which two revisions changed the graph.</p>
+            <button class="primary action" id="run-revisions" type="button">Run revision example <span aria-hidden="true">→</span></button>
+          </section>
+          <section class="subpane" id="service-monitor" hidden>
+            <div class="subpane-head"><h3 id="monitor-title"></h3><span>All runs</span></div>
+            <p id="monitor-status"></p>
+            <div class="metrics" id="monitor-values"></div>
+            <p id="monitor-guide"></p>
+          </section>
         </div>
       </section>
     </div>

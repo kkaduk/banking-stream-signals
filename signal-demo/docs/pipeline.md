@@ -64,8 +64,10 @@ One partition shows the behavior of a single input lane. For a useful routing co
 | Topic | Kafka key | Record and next reader |
 | --- | --- | --- |
 | `transactions.raw.v1` | `transactionId` | Transaction revision produced by the demo or another producer. The transaction job reads it. |
+| `transactions.decisions.v1` | Transaction ID or invalid record position | Flink disposition and first-post eligibility. The dashboard counts each acknowledged raw position once. |
+| `signals.repair.v1` | Stable issue ID | Review interval and reference for lifecycle changes and detector limits. The dashboard samples these in Coverage. |
 | `transactions.canonical.v1` | `transactionId` | Accepted revision. The Oracle projection and demo capture read it. |
-| `transactions.rejected.v1` | Raw source position | Decode or lateness record. The demo matches its position against the acknowledged ranges for the run. |
+| `transactions.rejected.v1` | Raw source position | Decode or lateness record. The demo matches its position against the exact offsets acknowledged for the run. |
 | `graph.edges.v1` | `edgeId` | Active edge revision or deactivation. The Oracle projection applies it to the property graph tables. |
 | `signals.online.v1` | `signalId` | Online observation. Oracle stores it and can treat configured algorithms as seeds. The feature job can incorporate it. |
 | `signals.graph.v1` | `signalId` | Oracle graph observation or retraction produced by the outbox relay. The signal projection and feature job both consume it. |
@@ -87,7 +89,9 @@ The lifecycle operator keys state by transaction ID and keeps the latest revisio
 | New revision with event time later than the current watermark | Published | Changes for applicable posted edges | Eligible branches can evaluate it. Most require its first qualifying post. |
 | New revision at or before the current watermark | Published | Changes for applicable posted edges | Skipped by online detectors. A `PAST_ONLINE_WATERMARK` rejection is also published. |
 
-Every raw record gets a decision in `transactions.decisions.v1`. Its source position identifies the Kafka record even for invalid input. Check `ACCEPTED`, `DUPLICATE`, `STALE`, `INVALID`, `CONFLICT` and `LATE` separately. The optional split jobs read accepted rows and reuse the first-post flag. A split job can still encounter a later watermark and emit `SPLIT_LATE`. Coverage issues go to `signals.repair.v1`. Neither topic adds a detected case to the dashboard.
+Every raw record gets a decision in `transactions.decisions.v1`. Its source position identifies the Kafka record even for invalid input. Check `ACCEPTED`, `DUPLICATE`, `STALE`, `INVALID`, `CONFLICT` and `LATE` separately. The optional split jobs read accepted rows and reuse the first-post flag. A split job can still encounter a later watermark and emit `SPLIT_LATE`. Coverage issues go to `signals.repair.v1`. The dashboard shows both topics in **Coverage**, separately from detector signals.
+
+The demo tracks exact Kafka partition and offset pairs for acknowledged user inputs. This excludes internal closing markers and interleaved producers from decisions, lifecycle issues and rejections. For detector and feature issues without a raw position, the demo uses a matching transaction reference or a typed subject in the run namespace. With replay isolation disabled, original transaction IDs can overlap with other traffic and subject-only notices cannot be reliably attributed. A notice with only opaque hashes can also be unattributable. Use the independent audit for deployment-wide review.
 
 One record can count toward **Canonical** and **Rejected**. A late revision still updates the accepted lifecycle and can change the Oracle graph. A duplicate drops earlier, so the gap between **Published** and **Canonical** can include deduplication, validation failures, or records still in flight. This gap is best interpreted after the closing markers appear and Flink has caught up. [Raw decoder](../../signal-flink/src/main/java/io/bankstream/flink/KafkaTransactionReader.java) · [Lifecycle operator](../../signal-flink/src/main/java/io/bankstream/flink/CanonicalLifecycle.java) · [Flink options](../../signal-flink/src/main/java/io/bankstream/flink/FlinkOptions.java)
 

@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.bankstream.contracts.CoverageIssue;
 import io.bankstream.contracts.FeatureVector;
 import io.bankstream.contracts.GraphEdge;
+import io.bankstream.contracts.InputDecision;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
@@ -72,8 +74,8 @@ class DemoEvidenceTest {
         upload.accept(Topics.TRANSACTIONS, Json.write(transaction("different-payment", 2100, "sender")));
         upload.accept(Topics.TRANSACTIONS, Json.write(transaction("clock-demo-custom~2", 2400, "clock")));
         upload.accept(Topics.TRANSACTIONS, Json.write(transaction("clock-demo-custom~2", 2400, "clock")));
-        upload.accept(Topics.REJECTED, Json.write(Map.of("position", "transactions.raw.v1:2:42", "reason", "LATE")),
-                "transactions.raw.v1:2:42"::equals);
+        upload.acknowledge(2, 42);
+        upload.accept(Topics.REJECTED, Json.write(Map.of("position", "transactions.raw.v1:2:42", "reason", "LATE")));
         upload.accept(Topics.REJECTED, Json.write(Map.of("position", "transactions.raw.v1:2:99", "reason", "LATE")));
 
         assertEquals(2000L, upload.firstEventTime());
@@ -127,6 +129,72 @@ class DemoEvidenceTest {
         assertEquals(100, view.canonical());
         assertEquals(40, view.transactions().size());
         assertEquals(2099L, view.asOf());
+    }
+
+    @Test
+    void matchesExactAcknowledgementsAndReportsTheGuidedReversal() {
+        int offset = 0;
+        for (TransactionEvent tx : scenario.transactions()) {
+            offset += 2;
+            evidence.acknowledge(0, offset);
+            boolean duplicate = offset > 2 && tx.equals(scenario.transactions().get(offset / 2 - 2));
+            InputDecision decision = new InputDecision(Topics.RAW + ":0:" + offset, 2000,
+                    duplicate ? "DUPLICATE" : "ACCEPTED", null, tx, !duplicate && tx.status().equals("POSTED"));
+            send(Topics.DECISIONS, decision);
+            send(Topics.DECISIONS, decision);
+        }
+        send(Topics.DECISIONS, new InputDecision(Topics.RAW + ":0:3", 2000, "INVALID", "invalid", null, false));
+        assertTrue(passed("DECISIONS"));
+        assertFalse(passed("REPAIRS"));
+        String reversal = scenario.runId() + "~reversal";
+        send(Topics.REPAIRS, new CoverageIssue("CORRECTION", reversal, Topics.RAW + ":0:43", 790000, 805000));
+        assertFalse(passed("REPAIRS"));
+        send(Topics.REPAIRS, new CoverageIssue("CORRECTION", reversal, Topics.RAW + ":0:44", 790000, 805000));
+        assertTrue(passed("REPAIRS"));
+        var result = evidence.snapshot("OBSERVING", "", 25);
+        assertEquals(27, result.checks().size());
+        assertEquals(Map.of("ACCEPTED", 24L, "DUPLICATE", 1L), result.coverage().outcomes());
+        assertEquals(21, result.coverage().firstPosts());
+        assertEquals(Map.of("CORRECTION", 1L), result.coverage().reasons());
+        assertEquals(25, result.coverage().decisions().size());
+        assertEquals(1, result.coverage().issues().size());
+    }
+
+    @Test
+    void countsAllCoverageEventsWithBoundedSamplesAndIgnoresUnrelatedSubjects() {
+        DemoEvidence volume = new DemoEvidence("demo-load", true, false);
+        for (int i = 0; i < 100; i++) {
+            volume.acknowledge(3, i);
+            volume.accept(Topics.DECISIONS, Json.write(new InputDecision(Topics.RAW + ":3:" + i, 1000,
+                    "INVALID", "invalid", null, false)));
+            volume.accept(Topics.REPAIRS, Json.write(new CoverageIssue("DSU_OVERFLOW", "shard",
+                    "demo-load~tx-" + i, 0, 1000)));
+        }
+        volume.accept(Topics.REPAIRS, Json.write(new CoverageIssue("FEATURE_SIZE_LIMIT", "ACCOUNT:demo-load~x",
+                "signal", 0, 1000)));
+        volume.accept(Topics.REPAIRS, Json.write(new CoverageIssue("FEATURE_SIZE_LIMIT", "ACCOUNT:other~x",
+                "signal", 0, 1000)));
+        var result = volume.snapshot("COMPLETE", "", 100);
+        assertEquals(Map.of(Topics.DECISIONS, 100L, Topics.REPAIRS, 101L), result.metrics().outputs());
+        assertEquals(Map.of("DSU_OVERFLOW", 100L, "FEATURE_SIZE_LIMIT", 1L), result.coverage().reasons());
+        assertEquals(40, result.coverage().decisions().size());
+        assertEquals(40, result.coverage().issues().size());
+    }
+
+    @Test
+    void exposesOnlyKnownServiceMetricsAndPreservesUnknownValuesAsMissing() {
+        var metrics = DemoSystem.serviceMetrics("""
+                # HELP bank_signals_repair_open Open issues
+                bank_signals_audit_scan_epoch{application="signal-service"} 1.8E9
+                bank_signals_repair_open -1.0
+                bank_signals_audit_offsets_remaining 0.0
+                bank_signals_graph_barrier_waits_total{application="signal-service"} 3.0
+                bank_signals_graph_seeds_staged_total NaN
+                bank_signals_graph_outbox_published_total garbage
+                bank_signals_projection_records_total 42
+                """);
+        assertEquals(Map.of("bank_signals_audit_scan_epoch", 1800000000L, "bank_signals_audit_offsets_remaining", 0L,
+                "bank_signals_graph_barrier_waits_total", 3L), metrics);
     }
 
     private boolean passed(String id) {

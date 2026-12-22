@@ -125,7 +125,7 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .text-action { border: 0; justify-self: start; background: transparent; padding: 0; color: var(--indigo); font-size: .76rem; font-weight: 670; }
 .text-action:hover { text-decoration: underline; }
 
-.tabbar { display: flex; gap: .27rem; border-bottom: 1px solid var(--line); padding: .46rem .7rem; background: #fbfcff; border-radius: .86rem .86rem 0 0; overflow-x: auto; }
+.tabbar { display: flex; flex-wrap: wrap; gap: .27rem; border-bottom: 1px solid var(--line); padding: .46rem .7rem; background: #fbfcff; border-radius: .86rem .86rem 0 0; overflow-x: auto; }
 .tab { padding: .5rem .76rem; border: 0; border-radius: .47rem; background: transparent; color: var(--muted); font-size: .82rem; font-weight: 685; white-space: nowrap; }
 .tab[aria-pressed="true"] { background: var(--lavender); color: #4326a0; }
 .tab:hover { color: #4326a0; }
@@ -133,10 +133,11 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .panel-heading { margin-bottom: 1rem; }
 .panel-heading h2 { font-size: clamp(1.44rem, 3vw, 2.12rem); letter-spacing: -.059em; line-height: 1.12; }
 .panel-heading p { max-width: 70ch; margin-top: .36rem; color: var(--muted); font-size: .85rem; line-height: 1.47; }
-.step-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+.step-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6rem; }
 .step { min-width: 0; display: flex; align-items: flex-start; gap: .45rem; border: 1px solid var(--step-border); border-radius: .64rem; color: var(--ink); background: var(--step-bg); text-align: left; padding: .64rem .52rem; }
 .step:hover { border-color: var(--step-accent); }
 .step-kafka { --step-border: #bce6d6; --step-bg: #f2fcf8; --step-accent: var(--mint); --step-icon: var(--pale-mint); }
+.step-coverage { --step-border: #b7dafa; --step-bg: #f3f9ff; --step-accent: var(--sky); --step-icon: var(--pale-sky); }
 .step-flink { --step-border: #dbd0ff; --step-bg: #f9f6ff; --step-accent: var(--purple); --step-icon: var(--lavender); }
 .step-oracle { --step-border: #f1d4be; --step-bg: #fffbf6; --step-accent: var(--orange); --step-icon: var(--pale-orange); }
 .step-symbol { display: grid; place-items: center; border-radius: .4rem; min-width: 1.55rem; height: 1.55rem; font-weight: 800; color: var(--step-accent); background: var(--step-icon); }
@@ -163,6 +164,15 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 .tab-explanation { margin-bottom: .72rem; border-left: .22rem solid var(--indigo); border-radius: .32rem; padding: .57rem .8rem; background: #f5f2ff; font-size: .78rem; color: #362673; line-height: 1.44; }
 .tab-explanation[data-explanation="Pipeline"] { background: #eefaf5; color: #204a3e; border-color: #3aab87; }
 .tab-explanation[data-explanation="Oracle"] { background: #fff7ed; color: #6d3b20; border-color: #d98143; }
+.tab-explanation[data-explanation="Coverage"] { background: #eef7ff; color: #174875; border-color: #4289ce; }
+#decision-mix { display: flex; gap: .35rem; flex-wrap: wrap; margin-bottom: .75rem; }
+#decision-mix span { border-radius: .4rem; font-size: .76rem; font-weight: 650; color: var(--orange); background: var(--pale-orange); padding: .35rem .55rem; }
+#decision-mix [data-outcome="ACCEPTED"] { background: var(--pale-mint); color: var(--mint); }
+#decision-mix [data-outcome="DUPLICATE"] { background: var(--pale-sky); color: var(--sky); }
+#run-revisions { margin-top: .65rem; font-size: .8rem; }
+#monitor-values { margin-block: .62rem; }
+#monitor-values .metric { background: #f5f9fe; border-color: #d6e5f7; }
+#monitor-status[data-warning="true"] { color: var(--orange); font-weight: 650; }
 .tab-explanation p { margin-top: .22rem; }
 .stage-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .42rem; margin-bottom: .72rem; }
 .stage-jobs { display: grid; gap: .35rem; margin-bottom: .73rem; }
@@ -205,6 +215,9 @@ footer { min-height: 2.8rem; padding: .56rem .2rem; color: var(--muted); overflo
 #payload-wrap summary { cursor: pointer; }
 pre { background: #171d37; color: #edf2ff; font: .73rem/1.51 ui-monospace, "SFMono-Regular", Consolas, monospace; border-radius: .5rem; padding: .75rem; max-height: 22rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
+@media (max-width: 1120px) {
+  .step-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 900px) {
   .lab-grid { grid-template-columns: minmax(14.25rem, .80fr) minmax(0, 1.47fr); }
   .step-grid { gap: .4rem; }

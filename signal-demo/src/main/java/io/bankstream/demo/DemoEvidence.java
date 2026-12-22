@@ -1,7 +1,9 @@
 package io.bankstream.demo;
 
+import io.bankstream.contracts.CoverageIssue;
 import io.bankstream.contracts.FeatureVector;
 import io.bankstream.contracts.GraphEdge;
+import io.bankstream.contracts.InputDecision;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
@@ -13,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Predicate;
 
 final class DemoEvidence {
     private static final String TWO_HOP = "TWO_HOP_SKETCH";
@@ -39,6 +40,13 @@ final class DemoEvidence {
     private final Set<String> activeEdges = new HashSet<>();
     private final Set<String> clockIds = new HashSet<>();
     private final List<RejectedRecord> rejections = new ArrayList<>();
+    private final RawPositions positions = new RawPositions();
+    private final Map<String, Long> outcomes = new LinkedHashMap<>();
+    private final Map<String, Long> reasons = new LinkedHashMap<>();
+    private final List<InputDecision> decisions = new ArrayList<>();
+    private final List<CoverageIssue> issues = new ArrayList<>();
+    private int firstPosts;
+    private boolean reversalReported;
     private boolean duplicateCanonical;
     private int canonicalCount;
     private long firstEventTime;
@@ -92,19 +100,21 @@ final class DemoEvidence {
         }
     }
 
-    void accept(String topic, String payload) {
-        accept(topic, payload, ignored -> false);
+    void acknowledge(int partition, long offset) {
+        positions.acknowledge(partition, offset);
     }
 
-    void accept(String topic, String payload, Predicate<String> belongsToRawPosition) {
+    void accept(String topic, String payload) {
         switch (topic) {
+            case Topics.DECISIONS -> acceptDecision(Json.read(payload, InputDecision.class));
+            case Topics.REPAIRS -> acceptIssue(Json.read(payload, CoverageIssue.class));
             case Topics.TRANSACTIONS -> acceptTransaction(Json.read(payload, TransactionEvent.class));
             case Topics.EDGES -> acceptEdge(Json.read(payload, GraphEdge.class));
             case Topics.SIGNALS, Topics.GRAPH_SIGNALS -> acceptSignal(topic, Json.read(payload, Signal.class));
             case Topics.FEATURES -> acceptVector(Json.read(payload, FeatureVector.class));
             case Topics.REJECTED -> {
                 RejectedRecord rejected = Json.read(payload, RejectedRecord.class);
-                if (belongsToRawPosition.test(rejected.position())) {
+                if (positions.owns(rejected.position())) {
                     countOutput(topic);
                     if (rejections.size() < SAMPLE_LIMIT) {
                         rejections.add(rejected);
@@ -112,6 +122,38 @@ final class DemoEvidence {
                 }
             }
             default -> throw new IllegalArgumentException("Unexpected demo observation topic");
+        }
+    }
+
+    private void acceptDecision(InputDecision decision) {
+        if (!positions.firstDecision(decision.position())) {
+            return;
+        }
+        countOutput(Topics.DECISIONS);
+        outcomes.merge(decision.outcome(), 1L, Long::sum);
+        if (decision.firstPosted()) {
+            firstPosts++;
+        }
+        if (decisions.size() < SAMPLE_LIMIT) {
+            decisions.add(decision);
+        }
+    }
+
+    private void acceptIssue(CoverageIssue issue) {
+        // Lifecycle issues reference a physical input. Detectors reference a transaction or typed subject.
+        boolean matches = switch (issue.reason()) {
+            case "CORRECTION", "LATE", "MISSING_PREDECESSOR", "CONFLICT" -> positions.owns(issue.reference());
+            default -> belongsToTransaction(issue.reference()) || belongsToSubject(issue.affectedKey());
+        };
+        if (!matches) {
+            return;
+        }
+        countOutput(Topics.REPAIRS);
+        reasons.merge(issue.reason(), 1L, Long::sum);
+        reversalReported |= "CORRECTION".equals(issue.reason())
+                && (namespacePrefix + "reversal").equals(issue.affectedKey());
+        if (issues.size() < SAMPLE_LIMIT) {
+            issues.add(issue);
         }
     }
 
@@ -250,6 +292,9 @@ final class DemoEvidence {
 
     private boolean observed(String id) {
         return switch (id) {
+            case "DECISIONS" -> scenario == null ? !outcomes.isEmpty()
+                    : outcomes.equals(Map.of("ACCEPTED", (long) expectedCanonical.size(), "DUPLICATE", 1L));
+            case "REPAIRS" -> scenario == null ? !issues.isEmpty() : reversalReported;
             case "CANONICAL" -> scenario == null ? canonicalCount > 0
                     : !duplicateCanonical && canonical.size() == expectedCanonical.size();
             case "EDGE_CDC" -> scenario == null ? !changes.isEmpty()
@@ -268,6 +313,10 @@ final class DemoEvidence {
 
     private static List<Check> expected(boolean annEnabled, boolean customStream) {
         List<Check> checks = new ArrayList<>();
+        checks.add(new Check("DECISIONS", "Coverage",
+                customStream ? "Input decisions" : "Input decisions and duplicate retry", false));
+        checks.add(new Check("REPAIRS", "Coverage",
+                customStream ? "Coverage issues" : "Reversal correction interval", false));
         checks.add(new Check("CANONICAL", "Pipeline", "Lifecycle and deduplication", false));
         for (String id : Scenario.ONLINE_ALGORITHMS) {
             checks.add(new Check(id, "Flink", label(id), false));
@@ -334,7 +383,8 @@ final class DemoEvidence {
         return new Snapshot(runId, state, message, published, canonicalCount,
                 lastEventTime, subjects, List.copyOf(transactions), checks(),
                 Collections.unmodifiableMap(new LinkedHashMap<>(signals)), List.copyOf(changes.values()),
-                oracleEdges, oracleSignal, vector, metrics, List.copyOf(rejections));
+                oracleEdges, oracleSignal, vector, metrics, List.copyOf(rejections),
+                new Coverage(outcomes, firstPosts, reasons, decisions, issues));
     }
 
     int observedClocks() {
@@ -360,6 +410,16 @@ final class DemoEvidence {
     record Check(String id, String stage, String label, boolean observed) {}
 
     record RejectedRecord(String position, String reason) {}
+
+    record Coverage(Map<String, Long> outcomes, int firstPosts, Map<String, Long> reasons,
+                    List<InputDecision> decisions, List<CoverageIssue> issues) {
+        Coverage {
+            outcomes = Map.copyOf(outcomes);
+            reasons = Map.copyOf(reasons);
+            decisions = List.copyOf(decisions);
+            issues = List.copyOf(issues);
+        }
+    }
 
     record RunMetrics(String mode, int planned, long startedAt, long publishedBytes, int expectedClocks,
                       Map<Integer, Long> partitions, Map<String, Long> outputs, Map<String, Long> algorithms,
@@ -390,7 +450,7 @@ final class DemoEvidence {
                     long asOf, Map<String, String> subjects, List<TransactionEvent> transactions,
                     List<Check> checks, Map<String, Signal> signals, List<GraphEdge> edgeChanges,
                     List<GraphEdge> oracleEdges, Signal oracleSignal, FeatureVector vector, RunMetrics metrics,
-                    List<RejectedRecord> rejections) {
+                    List<RejectedRecord> rejections, Coverage coverage) {
         static Snapshot beforeRun(String id, String state, String message, boolean annEnabled) {
             return beforeRun(id, state, message, annEnabled, RunMetrics.empty(GUIDED_MODE));
         }
@@ -402,7 +462,8 @@ final class DemoEvidence {
         static Snapshot beforeRun(String id, String state, String message, boolean annEnabled, RunMetrics metrics) {
             boolean customStream = !GUIDED_MODE.equalsIgnoreCase(metrics.mode());
             return new Snapshot(id, state, message, 0, 0, 0, Map.of(), List.of(), expected(annEnabled, customStream),
-                    Map.of(), List.of(), List.of(), null, null, metrics, List.of());
+                    Map.of(), List.of(), List.of(), null, null, metrics, List.of(),
+                    new Coverage(Map.of(), 0, Map.of(), List.of(), List.of()));
         }
     }
 }

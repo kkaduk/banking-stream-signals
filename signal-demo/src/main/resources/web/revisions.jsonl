@@ -1,0 +1,5 @@
+{"transactionId":"payment","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":4200,"currency":"PLN","status":"POSTED"}
+{"transactionId":"payment","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":4200,"currency":"PLN","status":"POSTED"}
+{"transactionId":"payment","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":9900,"currency":"PLN","status":"POSTED"}
+{"transactionId":"payment","revision":2,"eventTime":1800000016000,"senderId":"A","receiverId":"B","amountMinor":4200,"currency":"PLN","status":"REVERSED"}
+{"transactionId":"payment","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":4200,"currency":"PLN","status":"POSTED"}

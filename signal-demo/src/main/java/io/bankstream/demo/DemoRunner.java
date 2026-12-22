@@ -41,7 +41,8 @@ final class DemoRunner {
     private static final long FUTURE_LIMIT_MS = Duration.ofHours(24).toMillis();
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
     private static final List<String> OBSERVATION_TOPICS = List.of(
-            Topics.TRANSACTIONS, Topics.EDGES, Topics.SIGNALS, Topics.GRAPH_SIGNALS, Topics.FEATURES, Topics.REJECTED);
+            Topics.DECISIONS, Topics.REPAIRS, Topics.TRANSACTIONS, Topics.EDGES, Topics.SIGNALS,
+            Topics.GRAPH_SIGNALS, Topics.FEATURES, Topics.REJECTED);
 
     private final String brokers;
     private final String signalApi;
@@ -174,9 +175,11 @@ final class DemoRunner {
                 batch.add(new Pending(result, payload.getBytes(StandardCharsets.UTF_8).length));
             }
             for (Pending pending : batch) {
-                sent.acknowledge(pending.result().get(12, TimeUnit.SECONDS), pending.bytes());
+                RecordMetadata metadata = pending.result().get(12, TimeUnit.SECONDS);
+                sent.acknowledge(metadata, pending.bytes());
+                evidence.acknowledge(metadata.partition(), metadata.offset());
             }
-            collect(consumer, evidence, sent, Duration.ofMillis(1));
+            collect(consumer, evidence, Duration.ofMillis(1));
             long time = System.nanoTime();
             if (time >= nextUpdate) {
                 updates.accept(snapshot(evidence, sent, "PUBLISHING", "Publishing transactions to Kafka"));
@@ -206,7 +209,7 @@ final class DemoRunner {
         long previous = evidence.observations();
         boolean clocksSeen = false;
         while (!stop.get() && System.nanoTime() < stopAt) {
-            collect(consumer, evidence, sent, Duration.ofMillis(300));
+            collect(consumer, evidence, Duration.ofMillis(300));
             long now = System.nanoTime();
             if (now >= nextProbe) {
                 probeOracle(evidence);
@@ -241,9 +244,9 @@ final class DemoRunner {
     }
 
     private static void collect(KafkaConsumer<String, String> consumer, DemoEvidence evidence,
-                                Published sent, Duration duration) {
+                                Duration duration) {
         for (ConsumerRecord<String, String> record : consumer.poll(duration)) {
-            evidence.accept(record.topic(), record.value(), sent::ownsRawPosition);
+            evidence.accept(record.topic(), record.value());
         }
     }
 
@@ -304,8 +307,6 @@ final class DemoRunner {
     }
 
     private static void startWatching(KafkaConsumer<String, String> consumer) {
-        partitions(consumer, Topics.DECISIONS);
-        partitions(consumer, Topics.REPAIRS);
         List<TopicPartition> targets = OBSERVATION_TOPICS.stream()
                 .flatMap(topic -> partitions(consumer, topic).stream()).toList();
         Map<TopicPartition, Long> starts = consumer.endOffsets(targets, REQUEST_TIMEOUT);
@@ -423,7 +424,6 @@ final class DemoRunner {
         private final int planned;
         private final long startedAt = System.currentTimeMillis();
         private final Map<Integer, Long> partitions = new LinkedHashMap<>();
-        private final Map<Integer, long[]> spans = new HashMap<>();
         private String phase = "broker setup";
         private int count;
         private int expectedClocks;
@@ -444,9 +444,6 @@ final class DemoRunner {
             count++;
             bytes += size;
             partitions.merge(metadata.partition(), 1L, Long::sum);
-            long[] span = spans.computeIfAbsent(metadata.partition(),
-                    key -> new long[]{metadata.offset(), metadata.offset()});
-            span[1] = metadata.offset();
         }
 
         private long publishElapsedMillis() {
@@ -460,20 +457,6 @@ final class DemoRunner {
         private DemoEvidence.RunMetrics metrics() {
             return new DemoEvidence.RunMetrics(mode, planned, startedAt, bytes, expectedClocks, partitions,
                     Map.of(), Map.of(), 0, publishElapsedMillis());
-        }
-
-        private boolean ownsRawPosition(String position) {
-            if (position == null || !position.startsWith(Topics.RAW + ":")) {
-                return false;
-            }
-            String[] fields = position.split(":", 3);
-            try {
-                long[] span = spans.get(Integer.parseInt(fields[1]));
-                long offset = Long.parseLong(fields[2]);
-                return span != null && offset >= span[0] && offset <= span[1];
-            } catch (NumberFormatException | IndexOutOfBoundsException invalid) {
-                return false;
-            }
         }
     }
 
