@@ -60,6 +60,22 @@ docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 
 The separate `oracle-init` service still supports deployments where the configured administrator password can authenticate as SYS over TCP.
 
+### Recover a locked Oracle application account
+
+If `signal-service` reports `ORA-28000`, stop its connection retries before unlocking `SIGNAL_APP`. Run the following from the project root using the same Compose settings as the demo. The local repair sets the password to `DEMO_ORACLE_APP_PASSWORD` in the Oracle container, unlocks the account in `FREEPDB1`, and verifies an application login. The schema initializer then completes any setup interrupted by the login failure. [Oracle account-lock error](https://docs.oracle.com/en/error-help/db/ora-28000/)
+
+```bash
+docker compose -f signal-demo/compose.yaml stop signal-service &&
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 360 oracle &&
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle \
+  bash /demo/init.sh --local repair-app-login &&
+docker compose -f signal-demo/compose.yaml exec -T --user oracle oracle \
+  bash /demo/init.sh --local &&
+docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
+```
+
+In SQL Developer, update any saved password for `SIGNAL_APP` to match the demo setting. The repair preserves Oracle rows, Kafka topics, and Flink checkpoints.
+
 ### Recover from a Graph Quickstart startup failure
 
 Graph Quickstart uses Oracle Database Free Lite. Oracle calls for separate data volumes for the Full and Lite images. The default `bankstream-demo_oracle-quickstart-data` volume gives Quickstart a fresh database and preserves the earlier `bankstream-demo_oracle-data` volume. The existing Kafka topics and Flink checkpoints remain available. On a new Oracle database, the projection starts from the earliest retained Kafka offsets. [Oracle Graph Quickstart](https://docs.oracle.com/en/database/oracle/property-graph/26.4/spgdg/running-oracle-graph-quickstart-container-image.html) · [Oracle Full and Lite volume guidance](https://container-registry.oracle.com/ords/ocr/ba/database/free)

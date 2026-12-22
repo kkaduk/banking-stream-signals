@@ -3,16 +3,29 @@ set -euo pipefail
 
 app_password=${DEMO_ORACLE_APP_PASSWORD:?Set a demo Oracle application password}
 enable_hnsw=${DEMO_ENABLE_HNSW_INDEX:-false}
-passwords=("$app_password")
+local_admin=false
 if [[ "${1:-}" == --local ]]; then
-    admin_connect='CONNECT / AS SYSDBA'
+    local_admin=true
     shift
+fi
+mode=${1:-install}
+if (( $# > 1 )) || [[ "$mode" != install && "$mode" != prepare-vector && "$mode" != repair-app-login ]]; then
+    printf '%s\n' 'Usage: init.sh [--local] [install|prepare-vector|repair-app-login]' >&2
+    exit 2
+fi
+if [[ "$mode" == repair-app-login && "$local_admin" == false ]]; then
+    printf '%s\n' 'Run repair-app-login with --local inside the Oracle container.' >&2
+    exit 2
+fi
+
+passwords=("$app_password")
+if [[ "$local_admin" == true ]]; then
+    admin_connect='CONNECT / AS SYSDBA'
 else
     admin_password=${DEMO_ORACLE_ADMIN_PASSWORD:?Set a demo Oracle administrator password}
     passwords+=("$admin_password")
     admin_connect="CONNECT sys/\"$admin_password\"@//oracle:1521/FREE AS SYSDBA"
 fi
-mode=${1:-install}
 for password in "${passwords[@]}"; do
     if ! [[ "$password" =~ ^[A-Za-z0-9_#-]{8,30}$ ]]; then
         printf '%s\n' 'Use 8–30 ASCII letters, digits, underscores, hashes, or hyphens for the demo Oracle passwords.' >&2
@@ -23,17 +36,20 @@ if [[ "$enable_hnsw" != true && "$enable_hnsw" != false ]]; then
     printf '%s\n' 'DEMO_ENABLE_HNSW_INDEX must be true or false.' >&2
     exit 2
 fi
-if (( $# > 1 )) || [[ "$mode" != install && "$mode" != prepare-vector ]]; then
-    printf '%s\n' 'Usage: init.sh [--local] [install|prepare-vector]' >&2
-    exit 2
-fi
-
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 ddl=$(mktemp)
 log=$(mktemp)
 trap 'rm -f -- "$ddl" "$log"' EXIT
+app_connect="CONNECT signal_app/\"$app_password\"@//oracle:1521/FREEPDB1"
 
-if [[ "$mode" == prepare-vector ]]; then
+if [[ "$mode" == repair-app-login ]]; then
+    cat > "$ddl" <<SQL
+ALTER SESSION SET CONTAINER=FREEPDB1;
+ALTER USER signal_app IDENTIFIED BY "$app_password" ACCOUNT UNLOCK;
+$app_connect
+SELECT USER FROM dual;
+SQL
+elif [[ "$mode" == prepare-vector ]]; then
     # A running instance with a zero startup vector pool cannot grow it with SCOPE=BOTH.
     cat > "$ddl" <<'SQL'
 SET SERVEROUTPUT ON
@@ -59,7 +75,7 @@ CREATE TABLESPACE IF NOT EXISTS users DATAFILE '/opt/oracle/oradata/FREE/FREEPDB
 CREATE USER IF NOT EXISTS signal_app IDENTIFIED BY "$app_password" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
 GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE PROPERTY GRAPH, CREATE VIEW, CREATE TRIGGER TO signal_app;
 SQL
-    printf 'CONNECT signal_app/"%s"@//oracle:1521/FREEPDB1\n' "$app_password" >> "$ddl"
+    printf '%s\n' "$app_connect" >> "$ddl"
 
     # Install the production DDL with the supported 26ai existence clauses.
     sed -e 's/^CREATE TABLE /CREATE TABLE IF NOT EXISTS /' \
@@ -110,11 +126,19 @@ SQL
 
 # SQL*Plus command errors do not always affect the process exit status.
 if (( status != 0 )) || grep -Eq '^[[:space:]]*(SP2|ORA|TNS)-[0-9]+' "$log"; then
-    cat "$log" >&2
+    if [[ "$mode" == repair-app-login ]]; then
+        # SQL*Plus can echo the failed SQL line, including the password.
+        printf '%s\n' 'Oracle demo application login repair failed.' >&2
+        grep -Eo '^[[:space:]]*(SP2|ORA|TNS)-[0-9]+' "$log" >&2 || true
+    else
+        cat "$log" >&2
+    fi
     exit 1
 fi
 if [[ "$mode" == prepare-vector ]]; then
     cat "$log"
+elif [[ "$mode" == repair-app-login ]]; then
+    printf '%s\n' 'Oracle demo application login verified.'
 else
     printf '%s\n' 'Oracle demo schema is ready.'
 fi
