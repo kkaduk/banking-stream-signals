@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-app_password=${DEMO_ORACLE_APP_PASSWORD:?Set a demo Oracle application password}
+app_password=${DEMO_ORACLE_APP_PASSWORD:-BankStreamDemoApp01}
 enable_hnsw=${DEMO_ENABLE_HNSW_INDEX:-false}
 local_admin=false
 if [[ "${1:-}" == --local ]]; then
