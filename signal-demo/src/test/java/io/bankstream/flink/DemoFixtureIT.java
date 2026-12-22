@@ -8,11 +8,13 @@ import io.bankstream.contracts.GraphEdge;
 import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
+import io.bankstream.contracts.TransactionEvent;
 import io.bankstream.demo.Scenario;
 import io.bankstream.flink.model.KafkaEvent;
 import io.bankstream.flink.model.KafkaInput;
 import io.bankstream.flink.model.ResolvedTransaction;
 import io.bankstream.oracle.GraphFixture;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -31,10 +33,10 @@ import org.apache.flink.util.CloseableIterator;
 import org.junit.jupiter.api.Test;
 
 class DemoFixtureIT {
-    @Test
-    void exercisesEverySignalFamilyWithTheDemoTransactions() throws Exception {
-        Scenario demo = Scenario.create("demo-test", Instant.parse("2026-04-04T10:00:00Z"));
-        List<KafkaInput> input = demo.transactions().stream()
+    private record Results(List<Signal> online, Map<String, GraphEdge> currentEdges, int canonicalCount) {}
+
+    private static Results run(List<TransactionEvent> transactions) throws Exception {
+        List<KafkaInput> input = transactions.stream()
                 .map(event -> new KafkaInput(new ResolvedTransaction(event), event.transactionId(), null))
                 .toList();
         StreamExecutionEnvironment environment = StreamExecutionEnvironment.createLocalEnvironment(1);
@@ -68,7 +70,49 @@ class DemoFixtureIT {
                 }
             }
         }
-        assertEquals(24, canonicalCount);
+        return new Results(online, currentEdges, canonicalCount);
+    }
+
+    @Test
+    void verifiesDashboardCardWalkthrough() throws Exception {
+        List<TransactionEvent> inputs;
+        try (var stream = getClass().getResourceAsStream("/card-collection.jsonl")) {
+            inputs = new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines()
+                    .map(line -> Json.read(line, TransactionEvent.class)).toList();
+        }
+        assertEquals(5, inputs.size());
+        Results result = run(inputs);
+        assertEquals(4, result.canonicalCount());
+        assertEquals(7, result.currentEdges().size());
+        assertEquals(Map.of("BOUNDED_ADJACENCY", 4L, "TIME_BUCKETED_UNION_FIND", 4L,
+                        "VELOCITY", 2L, "NEIGHBORHOOD_SKETCH", 2L, "FAN_IN", 1L,
+                        "SHARED_IDENTIFIER", 1L, "RAPID_RELAY", 1L),
+                result.online().stream().collect(Collectors.groupingBy(Signal::algorithm, Collectors.counting())));
+        for (Signal signal : result.online()) {
+            switch (signal.algorithm()) {
+                case "VELOCITY" -> assertEquals(11500.0, signal.features().get("amount_minor_5m_PLN"));
+                case "SHARED_IDENTIFIER" -> assertEquals("CARD:K9", signal.subjectId());
+                case "RAPID_RELAY" -> {
+                    assertEquals(List.of("T1", "T4"), signal.evidence());
+                    assertEquals(120000.0, signal.features().get("duration_ms"));
+                    assertEquals(0.9, signal.features().get("amount_similarity"));
+                }
+            }
+            if (Set.of("RAPID_RELAY", "FAN_IN").contains(signal.algorithm())) {
+                assertEquals("ACCOUNT:B", signal.subjectId());
+                assertEquals(Set.copyOf(Scenario.GRAPH_ALGORITHMS),
+                        GraphFixture.algorithms(signal, result.currentEdges().values()));
+            }
+        }
+    }
+
+    @Test
+    void exercisesEverySignalFamilyWithTheDemoTransactions() throws Exception {
+        Scenario demo = Scenario.create("demo-test", Instant.parse("2026-04-04T10:00:00Z"));
+        Results result = run(demo.transactions());
+        List<Signal> online = result.online();
+        Map<String, GraphEdge> currentEdges = result.currentEdges();
+        assertEquals(24, result.canonicalCount());
         assertEquals(Set.copyOf(Scenario.ONLINE_ALGORITHMS),
                 online.stream().map(Signal::algorithm).collect(Collectors.toSet()));
         assertTrue(online.stream().anyMatch(signal -> "TWO_HOP_RELAY:PLN".equals(signal.scope())));

@@ -2,6 +2,8 @@
 
 **Po polsku** · [Przewodnik biznesowy po 14 mechanizmach analizy transakcji](docs/przewodnik-biznesowy.md) · [Wersja PDF](output/pdf/przewodnik-biznesowy.pdf)
 
+[Complete English handbook (HTML)](output/transaction-stream-lab.html) · [Dashboard and signal walkthrough](signal-demo/docs/field-guide.md) · [Enterprise review and recovery plan](docs/architecture/enterprise.md) · [Customer attribution and current profiles in Oracle 26ai](signal-oracle/customer-profile.md)
+
 For a manual Docker deployment and a dashboard that runs synthetic transactions through the detectors, see the [demo module](signal-demo/README.md).
 
 The pipeline detects transaction-derived patterns and publishes evidence to Kafka for downstream evaluation. Java and Apache Flink handle the event-time processing. Oracle AI Database stores the latest transaction revisions, signal history, and property graph. A Spring Boot service maintains the Oracle projections, runs bounded graph analysis, and serves investigator and future agent queries.
@@ -97,7 +99,7 @@ KAFKA_PARTITIONS=1 KAFKA_REPLICATION_FACTOR=1 KAFKA_MIN_INSYNC_REPLICAS=1 ops/cr
 
 Single-broker development needs broker settings `transaction.state.log.replication.factor=1`, `transaction.state.log.min.isr=1` and `offsets.topic.replication.factor=1`. Kafka application clients support uncompressed or gzip records. Set `KAFKA_COMMAND_CONFIG` for Kafka CLI credentials. Pass Flink client settings as `--kafka.<property> <value>` and Spring Boot client settings under `signals.kafka.properties`. Keep credentials in protected deployment configuration.
 
-**Oracle schema.** Run [schema.sql](signal-oracle/src/main/resources/oracle/schema.sql) in the intended application schema. It defines the SQL property graph over Oracle tables. Run [vector-index.sql](signal-oracle/src/main/resources/oracle/vector-index.sql) as well if enabling approximate Oracle vector search. Configure `ORACLE_JDBC_URL`, `ORACLE_USER` and `ORACLE_PASSWORD` in the application environment.
+**Oracle schema.** Run [schema.sql](signal-oracle/src/main/resources/oracle/schema.sql) in the intended application schema. It defines the SQL property graph over Oracle tables. For customer profiles, apply [customer-profile.sql](signal-oracle/src/main/resources/oracle/customer-profile.sql) next and load effective-dated master data using the [customer model guide](signal-oracle/customer-profile.md). Run [vector-index.sql](signal-oracle/src/main/resources/oracle/vector-index.sql) as well if enabling approximate Oracle vector search. Configure `ORACLE_JDBC_URL`, `ORACLE_USER` and `ORACLE_PASSWORD` in the application environment.
 
 **Flink jobs.** Submit both jobs to your Flink cluster. Give each a durable checkpoint location visible to all task managers. The feature job appends `-features` to the supplied Kafka group and transaction prefix.
 

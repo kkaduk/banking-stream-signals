@@ -153,6 +153,10 @@ The Oracle read API and the compacted topic provide distinct views of the eviden
 
 The dashboard's Oracle evidence includes a neighborhood sample and a signal lookup it actually observed. The demo asks for at most 20 neighborhood edges and samples one subject. For a guided run this starts from `hub-a`. In a custom run it starts from the first observed posted sender. Use subject, timestamp, relationship, and revision together. Look up the wire format and endpoint defaults in the [OpenAPI contract](../../docs/openapi.yaml) and [query controller](../../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java).
 
+### Customer queries after projection
+
+The [Oracle 26ai customer views](../../signal-oracle/customer-profile.md) use the latest canonical transaction projection for event-time attribution. This lookup works independently of edge or signal arrival. Use the full transaction ID and the effective date carried by the replay. A profile starts from today's registry links and adds recent active signal revisions on those instruments. There is no automatic customer master in the lab. Joining today's account owner directly to a historical payment can assign it to the wrong person. See the [five-input investigation](field-guide.md) and [production reconciliation plan](../../docs/architecture/enterprise.md).
+
 ## 7. Trace the guided example
 
 Use the source transaction table to locate the suffixes below. The run ID prefix changes on every launch. The examples use `T` for the start of the five-minute business-time pane. Values come from the [fixture definition](../src/main/java/io/bankstream/demo/Scenario.java).

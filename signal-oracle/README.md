@@ -4,6 +4,10 @@ Apply [oracle/schema.sql](src/main/resources/oracle/schema.sql) to an Oracle AI 
 
 For manual schema installation, the owner needs `CREATE SESSION`, `CREATE TABLE`, `CREATE SEQUENCE` for the outbox identity column, and `CREATE PROPERTY GRAPH`, plus quota on the target tablespace. The Docker demo initializer applies these grants before installing the schema. [Oracle identity columns](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/CREATE-TABLE.html) · [Oracle sequence privileges](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/CREATE-SEQUENCE.html)
 
+## Customer attribution in Oracle 26ai
+
+After the base schema, install [customer-profile.sql](src/main/resources/oracle/customer-profile.sql) with additional `CREATE VIEW` and `CREATE TRIGGER` privileges. The demo initializer installs both scripts. The [customer guide](customer-profile.md) covers effective-dated master data, joins for each transaction leg, the current profile, eligibility rules and [rollback-based SQL tests](src/test/resources/oracle/customer-profile-test.sql). Use the [revision comparison query](../ops/reconcile-signals.sql) with an independent committed stream export as described in the [enterprise review](../docs/architecture/enterprise.md).
+
 ## Warm analysis
 
 A seed comes from a primary transaction detector, such as a fan-in or rapid relay observation. The worker allows the independent Kafka edge projection time to catch up. Read-only Oracle transactions give each traversal a consistent database view, and event-time filters enforce the seed's business-time cutoff. Traversals follow outgoing transfers and can follow admitted shared identifiers in either direction. A maximum frontier depth, per-vertex observation cap, total sampled vertex cap, and JDBC statement timeout bound work. Multiple transfer observations can compete for the same per-vertex cap. Signals identify degree or vertex truncation, and ranking includes its convergence residual.

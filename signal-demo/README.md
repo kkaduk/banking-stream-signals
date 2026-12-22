@@ -6,6 +6,7 @@ Run the transaction pipeline on one development machine and inspect the evidence
 
 | Guide | What it covers |
 | --- | --- |
+| [Dashboard field guide](docs/field-guide.md) | Five-record replay, expected counts, decision rules, downstream effects and discrepancy diagnosis |
 | [Dashboard reference](docs/dashboard.md) | Every input control, preset, counter, tab, status, dialog, and sample table |
 | [Processing walkthrough](docs/pipeline.md) | Kafka publication, Flink lifecycle and event time, Oracle projection, feature assembly, and a worked guided run |
 | [Flink detector reference](docs/flink-detectors.md) | Online algorithms, triggers, windows, feature keys, evidence, and downstream use |
@@ -13,7 +14,7 @@ Run the transaction pipeline on one development machine and inspect the evidence
 
 ## Deploy with Docker Compose
 
-Use Java 17 or newer, Maven, and Docker with the Compose v2 plugin. Allow about 8 GB of container memory for the local stack and disk space for the Oracle image and persistent volumes. The stack uses Apache Kafka 3.9.1, Apache Flink 1.20.5, and the full Oracle AI Database 26ai Free image. The full image is used for SQL property graph and vector search. [Kafka Docker guide](https://kafka.apache.org/39/getting-started/docker/) · [Flink image tags](https://hub.docker.com/r/apache/flink/tags?name=1.20.5) · [Oracle AI Database Free](https://www.oracle.com/database/free/get-started/)
+Use Java 17 or newer, Maven, and Docker with the Compose v2 plugin. Allow about 8 GB of container memory for the local stack and disk space for the Oracle image and persistent volumes. The stack uses Apache Kafka 3.9.1, Apache Flink 1.20.5, and the Oracle Graph Quickstart image. Use a build with Oracle AI Database 26ai for SQL property graph and vector search. [Kafka Docker guide](https://kafka.apache.org/39/getting-started/docker/) · [Flink image tags](https://hub.docker.com/r/apache/flink/tags?name=1.20.5) · [Oracle AI Database Free](https://www.oracle.com/database/free/get-started/)
 
 From the repository root, build the JARs and runtime images. Execute each setup stage after the previous one completes.
 
@@ -27,7 +28,7 @@ docker compose -f signal-demo/compose.yaml run --rm flink-submit &&
 docker compose -f signal-demo/compose.yaml up -d --wait signal-service demo
 ```
 
-`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The Compose file binds host ports to loopback. Keep the demo credentials and single-broker settings within this local environment.
+`kafka-init` creates missing application topics with six partitions by default. `oracle-init` creates the demo schema and checks a SQL property graph query. `flink-submit` starts the detector and feature-view jobs. The demo also installs the [customer profile views](../signal-oracle/customer-profile.md). The Oracle listener defaults to all host interfaces. Set `DEMO_ORACLE_BIND_IP=127.0.0.1` for local-only database access before starting Compose. Keep the demo credentials and single-broker settings within this local environment.
 
 The default setup skips HNSW index creation. Oracle returns exact nearest-neighbor results for the small demo data set when an applicable vector index is unavailable. The demo still verifies the returned cosine distance. [Oracle SELECT reference](https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html)
 
@@ -118,7 +119,8 @@ java -jar signal-demo/target/signal-demo-1.0.0-SNAPSHOT.jar fixtures
 | --- | --- |
 | `DEMO_ENABLE_ANN` | `true`. Enables the application's Oracle nearest-neighbor query and the matching demo check. Set `false` before starting the service and dashboard for an embedding-only demo. |
 | `DEMO_ENABLE_HNSW_INDEX` | `false`. Set `true` for `oracle-init` after enabling the vector pool to install an HNSW index. |
-| `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/free:latest`. Choose a published full 26ai tag to pin a specific build. |
+| `DEMO_ORACLE_IMAGE` | `container-registry.oracle.com/database/graph-quickstart:latest`. Pin a suitable build for your platform and verify the database version. |
+| `DEMO_ORACLE_BIND_IP` | `0.0.0.0` by default. Use `127.0.0.1` for a local-only Oracle listener. |
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |

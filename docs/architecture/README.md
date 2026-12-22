@@ -4,6 +4,8 @@ Banking Stream Signals turns transaction lifecycle events into detector observat
 
 For transaction monitoring teams and sponsors, the [business overview](business-overview.md) explains what the system delivers, how to interpret a finding, and how to verify business fit.
 
+For capacity calculations, failure scenarios, signal reconciliation and proposed production changes, see the [enterprise review](enterprise.md). The [customer model](../../signal-oracle/customer-profile.md) adds SQL-only transaction attribution and current customer views. The [dashboard field guide](../../signal-demo/docs/field-guide.md) follows the corresponding observations through the UI.
+
 The architecture uses Philippe Kruchten's **4+1 view model**. The four views describe responsibilities, runtime behavior, source organization, and deployment. The scenarios show how those views work together under normal processing and failure. This is a description of the current backend implementation. [Kruchten's 4+1 architecture paper](https://arxiv.org/abs/2006.04975)
 
 | View | Question it answers | Primary readers |

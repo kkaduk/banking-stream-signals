@@ -2,6 +2,8 @@
 
 Open the [Transaction Stream Lab](http://localhost:8082) after starting the demo stack. Use **Run guided scenario** to see a known set of results, then use **Transaction input** to compare your own workloads. The dashboard observes Kafka records and queries the deployed Flink and Oracle-backed services. Every run has its own capture period and the dashboard displays the latest run. [Demo setup](../README.md) · [Pipeline and downstream guide](pipeline.md)
 
+For a worked run with a downloadable input, expected outputs and an algorithm-by-algorithm explanation, start with the [dashboard field guide](field-guide.md). The [new customer views](../../signal-oracle/customer-profile.md) are available through Oracle SQL separately from this run display.
+
 ## Header and run controls
 
 | UI element | What it does or shows |
@@ -26,6 +28,7 @@ The browser disables the run and submit buttons while a request or run is active
 | **Run complete** | The guided run met its expected checks and received all closing markers. For a custom run, the runner observed all closing markers and then a quiet period of about 15 seconds without new matching Kafka output. |
 | **Observation ended** | The observation deadline expired. Inspect the partial results already captured. The demo default is 180 seconds from the post-publication observation phase. A service can publish a later result after the dashboard stops collecting. |
 | **Run failed** | The runner stopped on an error. Read the text under the status and use the service dashboards or logs to locate the stage. |
+| **Stopping** | The server has received a cancellation request. The Stop button stays disabled during cancellation. Pending acknowledgements may still change the counts. |
 | **Stopped** | The runner ended after a stop request or interruption. Already acknowledged records remain in Kafka. |
 | **Published** | Number of fixture or submitted records acknowledged by Kafka. The runner's extra per-partition closing markers have their own counters. The guided fixture's own clock transaction is included in its 25 inputs. |
 | **Canonical** | Number of accepted canonical transaction revisions captured for this run. Multiple increasing revisions of one transaction can count separately. A same-revision retry can make the count lower than Published. |
@@ -51,7 +54,7 @@ The three source buttons switch the form underneath them. **Generate** creates a
 | **Partition number** | Zero-based Kafka partition ID. It is editable for **Pinned** routing. The selected ID must exist on the broker. |
 | **Generate stream** | Submits the selected settings and starts the run. |
 
-The generator creates posted transactions in PLN with nonnegative minor-unit amounts and groups senders into synthetic device IDs. It picks distinct sender and receiver accounts for a transfer. Changing either the seed or the population can change which patterns appear. The generator produces the records as needed and the dashboard keeps a bounded input sample.
+The generator creates posted transactions in PLN with amounts from 100 through 25,000 minor units and assigns each consecutive group of four sender indices a synthetic device. A shared-device observation can therefore follow directly from the generator design. It picks distinct sender and receiver accounts for a transfer. Changing either the seed or the population can change which patterns appear. The generator produces the records as needed and the dashboard keeps a bounded input sample.
 
 | Distribution | Effect on the input | How to interpret a comparison |
 | --- | --- | --- |
@@ -162,6 +165,36 @@ A detector dialog shows the stage, observation name, a short interpretation, and
 Close a dialog with **×** or **Escape**. Focus returns to the row or job that opened it when that control is still present. Opening another observation shows its own sample. Captured samples explain the run while counters can continue to grow.
 
 **Input transaction sample** expands the sent or planned fixture data retained by the dashboard. Custom runs retain up to 40 input records as they are prepared for publication. The displayed fraction gives the sample size relative to the planned input when the sample is smaller. Use **Published** for acknowledgements. The table shows Transaction ID, revision, sender, receiver, amount in display currency, status, and ISO UTC event time. It shortens run-prefixed identifiers for display. In Raw evidence, the full IDs include types and any run prefix. The footer shows the run ID and latest captured input event time in UTC.
+
+## Display behavior and sample limits
+
+The header icon, decorative tracks, arrows and accent colors help locate controls. They do not measure throughput or risk. The status text and numeric values carry the meaning. The tabs change only the displayed panel. The active input form and selected observation panel can be changed independently.
+
+| Element or symptom | What the implementation actually does |
+| --- | --- |
+| Status message and feedback beneath the input | Run status comes from the shared server snapshot. Form feedback describes the last local request. A conflict response means another run holds the server. Reconnecting can leave previously rendered numbers on screen. |
+| Three stage cards, colored bars and **Observed signals** buttons | Stage cards switch panels. A bar is scaled against the largest acknowledged partition count in this run. The list includes successful non-Pipeline checks only. Empty partition metadata can indicate a failed broker lookup. |
+| **How to read this tab** and explanation under a check | These are static help texts. The actual values come from the captured payload. Selecting a pending check can show help before evidence exists. |
+| Number tiles, status text and **Raw evidence** | The browser displays the first ten metric fields and formats numbers to at most four fractional digits. Expand JSON to see more precision and fields. A displayed zero can be a rounded value. Empty checks have no raw payload. |
+| **From**, **To**, **Relationship**, **State** | Endpoints and relationship type describe an observed edge. Inactive deactivates the given edge ID at that revision. The same two endpoints can still have other active edges. |
+| **Kafka source position**, **Reason** | Use topic, partition and offset to retrieve a retained source message. The lab follows raw rejections only. Projection quarantine is a separate topic. Up to 40 raw rejections and 40 distinct custom edge revisions are sampled. |
+| **Transaction**, **Rev**, **From**, **To** | The original transaction token and its lifecycle revision, followed by sender and receiver account tokens. The browser shortens the run prefix. These fields do not establish legal ownership. |
+| **Amount**, **Status**, **Event time** | The browser formats minor units using the currency's display precision. Status is the submitted lifecycle state. Time is ISO UTC, possibly shifted for replay. Card, IP, device and merchant tokens are not columns in this table. |
+| Footer and progress | The footer timestamp is the largest input event time captured so far, including the guided clock where present. It is neither the last checkpoint nor a database freshness guarantee. |
+
+### Refresh and capture clocks
+
+The browser requests the current run again about one second after each response and polls system status about every five seconds. The server independently refreshes its service snapshot with an eight-second delay between attempts. During observation the runner tries outstanding Oracle probes roughly every two seconds. A job dialog issues one operator request when opened. Reopen it for a fresh reading. Only the current run's in-memory snapshot is presented.
+
+| Browser request | Action |
+| --- | --- |
+| `GET /api/demo/run` | Read the latest run. A pending browser submission temporarily suppresses status refresh. |
+| `POST /api/demo/run`, `DELETE /api/demo/run` | Start the guided fixture or request cancellation. |
+| `POST /api/demo/generate` | Submit generator count, account population, seed, distribution, pacing and partition strategy. |
+| `POST /api/demo/transaction?replay=true`, `POST /api/demo/jsonl?replay=true` | Send a JSON object or a newline-delimited body. Clearing replay sends `false`. |
+| `GET /api/demo/system`, `GET /api/demo/flink?job=…` | Read cached service status and partition metadata or fetch an individual job snapshot. |
+
+See the [browser renderer](../src/main/resources/web/demo.js), [capture logic](../src/main/java/io/bankstream/demo/DemoEvidence.java) and [service probes](../src/main/java/io/bankstream/demo/DemoSystem.java).
 
 ## Guided reading sequence
 

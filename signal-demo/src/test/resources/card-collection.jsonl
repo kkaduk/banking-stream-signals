@@ -1,0 +1,5 @@
+{"transactionId":"T1","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":10000,"currency":"PLN","status":"POSTED","cardId":"K9"}
+{"transactionId":"T1","revision":1,"eventTime":1800000001000,"senderId":"A","receiverId":"B","amountMinor":10000,"currency":"PLN","status":"POSTED","cardId":"K9"}
+{"transactionId":"T2","revision":1,"eventTime":1800000011000,"senderId":"D","receiverId":"B","amountMinor":1000,"currency":"PLN","status":"POSTED","cardId":"K9"}
+{"transactionId":"T3","revision":1,"eventTime":1800000021000,"senderId":"E","receiverId":"B","amountMinor":500,"currency":"PLN","status":"POSTED","cardId":"K9"}
+{"transactionId":"T4","revision":1,"eventTime":1800000121000,"senderId":"B","receiverId":"C","amountMinor":9000,"currency":"PLN","status":"POSTED"}

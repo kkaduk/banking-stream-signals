@@ -45,8 +45,11 @@ SQL
 else
     cat > "$ddl" <<SQL
 ALTER SESSION SET CONTAINER=FREEPDB1;
-CREATE USER IF NOT EXISTS signal_app IDENTIFIED BY "$app_password" QUOTA UNLIMITED ON users;
-GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE PROPERTY GRAPH TO signal_app;
+-- Some Graph Quickstart images ship FREEPDB1 without USERS and default to SYSTEM.
+CREATE TABLESPACE IF NOT EXISTS users DATAFILE '/opt/oracle/oradata/FREE/FREEPDB1/bs_users.dbf'
+    SIZE 64M AUTOEXTEND ON NEXT 64M;
+CREATE USER IF NOT EXISTS signal_app IDENTIFIED BY "$app_password" DEFAULT TABLESPACE users QUOTA UNLIMITED ON users;
+GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE PROPERTY GRAPH, CREATE VIEW, CREATE TRIGGER TO signal_app;
 SQL
     printf 'CONNECT signal_app/"%s"@//oracle:1521/FREEPDB1\n' "$app_password" >> "$ddl"
 
@@ -55,7 +58,10 @@ SQL
         -e 's/^CREATE INDEX /CREATE INDEX IF NOT EXISTS /' \
         -e 's/^CREATE PROPERTY GRAPH /CREATE PROPERTY GRAPH IF NOT EXISTS /' \
         "$script_dir/sql/schema.sql" >> "$ddl"
+    cat "$script_dir/sql/customer-profile.sql" >> "$ddl"
     cat >> "$ddl" <<'SQL'
+SELECT COUNT(*) AS profile_probe FROM bs_customer_profile_v WHERE 1 = 0;
+SELECT COUNT(*) AS attribution_probe FROM bs_tx_customer_v WHERE 1 = 0;
 SELECT COUNT(*) AS visible_vertices
 FROM GRAPH_TABLE (bs_transaction_graph
     MATCH (v IS graph_entity)

@@ -1,0 +1,2007 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Transaction Stream Lab | Operations and analysis handbook</title><style>
+*{box-sizing:border-box}html{scroll-padding-top:18px}body{margin:0;color:#1b3444;background:#f1f5f8;font:16px/1.61 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{max-width:1450px;margin:auto;display:grid;grid-template-columns:282px minmax(0,1fr);gap:24px;padding:24px}nav,header,article{border-radius:14px}nav{background:#102d43;position:sticky;top:24px;align-self:start;max-height:calc(100vh - 48px);overflow:auto;padding:21px}nav a{font-size:14px;display:block;padding:7px 0;color:#fff;text-decoration:none;font-weight:650}nav b{color:#74e4bf;padding-right:6px}nav a:hover,nav a:focus{color:#74e4bf;text-decoration:underline}nav .sub{padding:0 0 9px 26px}.sub a{color:#c4d9e7;font-size:12px;line-height:1.42;padding:3px 0;font-weight:400}section{min-width:0}header{background:#0d394d;color:white;padding:44px}header h1{color:white;font-size:clamp(29px,4vw,48px);letter-spacing:-.04em;margin:.4em 0}header p{max-width:710px;color:#daedf3}header a{color:#97efd6;margin-right:20px}article{padding:clamp(20px,4vw,54px);margin-top:24px;background:white;overflow-wrap:anywhere}h1,h2,h3{color:#12354c;line-height:1.22}h1{font-size:34px;margin:12px 0 22px}h2{font-size:25px;margin-top:44px;letter-spacing:-.02em}h3{font-size:19px;color:#006e69;margin-top:32px}.number{font-weight:750;color:#006e69;font-size:12px;letter-spacing:.13em}header .number{color:#81e7c4}a{color:#006e69;text-underline-offset:3px}li{margin:9px 0}table{border-collapse:collapse;font-size:14px;margin:24px 0;width:100%;line-height:1.52}th,td{text-align:left;padding:12px;vertical-align:top;border-bottom:1px solid #d6e1ea}th{color:white;background:#12354c}tr:nth-child(even){background:#f1f6fa}tr:hover td{background:#e4f4f1}code{color:#035d64;font: .9em/1.48 ui-monospace,Menlo,monospace}pre{padding:18px;background:#f0f5f9;overflow:auto;border-radius:8px}pre code{font-size:13px}.flow{border-left:4px solid #018376;background:#eaf7f4;padding:10px 20px}.flow div{display:grid;grid-template-columns:28% auto;padding:10px 0}.flow strong{color:#006e69}.back{display:inline-block;margin-top:20px;font-size:14px}details summary{cursor:pointer}
+@media(max-width:980px){main{display:block;padding:12px}nav{position:static;max-height:none;margin-bottom:12px}.sub{display:none}header{padding:22px}table{display:block;overflow:auto}td{min-width:145px}}
+@media print{body{background:white;font-size:10pt}main{display:block;padding:0}article{break-before:page;padding:0}nav,.back{display:none}header,th{background:white;color:#12354c}header *{color:#12354c!important}h2,h3{break-after:avoid}tr{break-inside:avoid}pre{white-space:pre-wrap}table{font-size:9pt}a{text-decoration:none}}
+</style><main id="start"><nav aria-label="Contents"><a href="#ch1"><b>01</b> Investigation walkthrough</a><div class="sub"><a href="#ch1-0">First read of the screen</a><a href="#ch1-1">A reproducible five-record investigation</a><a href="#ch1-2">From each processing step to the next</a><a href="#ch1-3">Detector decisions and downstream use</a><a href="#ch1-4">Reading a discrepancy without guessing</a><a href="#ch1-5">Implementation map</a></div><a href="#ch2"><b>02</b> Dashboard controls</a><div class="sub"><a href="#ch2-0">Header and run controls</a><a href="#ch2-1">Transaction input</a><a href="#ch2-2">Observation tabs</a><a href="#ch2-3">Evidence dialogs and input sample</a><a href="#ch2-4">Display behavior and sample limits</a><a href="#ch2-5">Guided reading sequence</a></div><a href="#ch3"><b>03</b> Processing steps</a><div class="sub"><a href="#ch3-0">1. Input preparation</a><a href="#ch3-1">2. Kafka publication and partition assignment</a><a href="#ch3-2">3. Flink validation, canonical revisions, and rejections</a><a href="#ch3-3">4. Graph edges and online signals</a><a href="#ch3-4">5. Oracle projection and graph follow-up</a><a href="#ch3-5">6. Feature vectors and read API</a><a href="#ch3-6">7. Trace the guided example</a><a href="#ch3-7">8. Interpret a partial result or heavy run</a></div><a href="#ch4"><b>04</b> Flink algorithms</a><div class="sub"><a href="#ch4-0">What goes into a detector</a><a href="#ch4-1">Velocity, fan-in, fan-out, and shared identifiers</a><a href="#ch4-2">Neighborhood sketches</a><a href="#ch4-3">Bounded adjacency</a><a href="#ch4-4">Decline followed by a posted transfer</a><a href="#ch4-5">Rapid relay and three-transfer cycle</a><a href="#ch4-6">Time-bucketed Union-Find</a><a href="#ch4-7">What downstream consumes</a></div><a href="#ch5"><b>05</b> Graph algorithms</a><div class="sub"><a href="#ch5-0">What starts graph analysis</a><a href="#ch5-1">How to read the sample</a><a href="#ch5-2">Read each Oracle observation</a><a href="#ch5-3">How Oracle outputs affect downstream processing</a><a href="#ch5-4">Interpret a guided run</a></div><a href="#ch6"><b>06</b> Customer profiles</a><div class="sub"><a href="#ch6-0">Two questions, two clocks</a><a href="#ch6-1">Installation and verification</a><a href="#ch6-2">Relationship model</a><a href="#ch6-3">Current profile and investigation</a><a href="#ch6-4">Operating the model</a></div><a href="#ch7"><b>07</b> Enterprise review</a><div class="sub"><a href="#ch7-0">Decision for a production rollout</a><a href="#ch7-1">Current implementation review</a><a href="#ch7-2">Proposed deployment</a><a href="#ch7-3">Delivery sequence and release gates</a></div></nav><section><header><div class="number">BANKING STREAM SIGNALS &nbsp; / &nbsp; OPERATIONS AND ANALYSIS</div><h1>Transaction Stream Lab</h1><p>Follow a payment from the first acknowledgement to its customer profile. Use the worked example to check the results, then explore each algorithm and the architecture behind it.</p><p>Search with ⌘F or Ctrl+F. The seven chapters work offline. Source files and example data use paths relative to this repository.</p><a href="#ch1">Start the walkthrough ↓</a><a href="#ch6">Oracle 26ai profiles</a><a href="#ch7">Scaling and recovery</a></header><article id="ch1"><div class="number">CHAPTER 01 / 07</div><h1>Investigation walkthrough</h1>
+<p>Use this guide to reproduce a result, read every stage and decide what to check next. The lab follows a single run through a deployed transaction pipeline. A green check establishes that the observer saw an example. A customer investigation requires the current versions and the contracts in force at each payment time.</p>
+<table>
+<thead>
+<tr>
+<th>Start here</th>
+<th>Use it to answer</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="#ch2">Control-by-control reference</a></td>
+<td>What does each button, preset, counter, status, tab, column and dialog mean?</td>
+</tr>
+<tr>
+<td><a href="#ch3">Eight processing steps</a></td>
+<td>Which record was accepted, where did it go and when should I expect the next result?</td>
+</tr>
+<tr>
+<td><a href="#ch4">Flink rules</a></td>
+<td>Which inputs, thresholds, timers, boundaries and scopes produced the ten online signal types?</td>
+</tr>
+<tr>
+<td><a href="#ch5">Graph rules</a></td>
+<td>How did the worker choose its sample and compute the eight graph signal types and optional similarity?</td>
+</tr>
+<tr>
+<td><a href="#ch6">Customer profile</a></td>
+<td>Who held the account or card then, and what is visible today?</td>
+</tr>
+<tr>
+<td><a href="#ch7">Architecture and reconciliation</a></td>
+<td>How do I verify every emitted revision and prepare for scale or failure?</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ch1-0">First read of the screen</h2>
+<pre class="text"><code>Banking stream signals                            Flink jobs   Service metrics
+Transaction Stream Lab                          Run guided scenario / Stop run
+Run status and message       Published    Canonical    Observations    Producer rate
+Transaction input       |    Overview          Flink      Pipeline      Oracle graph
+Generate                |    Kafka input       Flink detection         Oracle graph
+Single JSON             |    Partition activity     or    stage counters and jobs
+JSON Lines              |    Observed signals      or    observation rows
+Form feedback           |    Service status and progress on Overview
+Input transaction sample                         Run ID and latest input time</code></pre>
+<ol type="1">
+<li><strong>Check the system.</strong> Open Overview. The service line reports connectivity and readiness. Inspect both running Flink jobs, <code>bankstream-transaction-signals</code> and <code>bankstream-feature-view</code>. Reaching the job overview with no matching jobs proves only that the Flink endpoint responded. Open <strong>Flink jobs</strong> to inspect actual checkpoint progress. <strong>Service metrics</strong> opens process-wide counters.</li>
+<li><strong>Choose the experiment.</strong> Run the guided scenario for broad coverage, Generate for load shape, Single JSON for an individual revision or JSON Lines for relationships between payments. Separate isolated submissions get different namespaces. Put interacting payments in one file.</li>
+<li><strong>Read across the top.</strong> Published counts acknowledged input records. Canonical counts accepted revisions seen downstream. Observations counts satisfied checks. Producer rate is an average over publication. Those four numbers answer different questions.</li>
+<li><strong>Read down the right side.</strong> The three stage buttons change tabs. The partition bars compare raw sends. The signal buttons and check rows open samples. The horizontal progress bar means check coverage for a guided run and publication progress otherwise. A full custom bar can precede every graph result.</li>
+<li><strong>Inspect one row.</strong> Read subject and scope, time, units and truncation. Expand Raw evidence and record ID, revision, active flag and evidence IDs. Compare these with the bottom input table. Use the full prefixed IDs for API and database reads.</li>
+<li><strong>Check the decision boundary.</strong> A pattern can justify opening a case. Verify account purpose, direction, ownership and corrections before taking action. Multiple outputs can describe the same money.</li>
+</ol>
+<h2 id="ch1-1">A reproducible five-record investigation</h2>
+<p>Upload <a href="../signal-demo/src/test/resources/card-collection.jsonl">card-collection.jsonl</a> in <strong>JSON Lines</strong>, leave <strong>Isolate replay and shift event time</strong> checked and select <strong>Upload and run</strong>. All amounts are PLN. The file deliberately uses the same token K9 on three sending accounts. Use these synthetic identifiers only. <a href="../signal-demo/src/test/java/io/bankstream/flink/DemoFixtureIT.java">DemoFixtureIT</a> exercises the file with the actual Flink providers, one Union-Find shard and in-memory graph analysis. The deployed run has real scheduling, partition routing, checkpoints and database lag.</p>
+<table>
+<thead>
+<tr>
+<th>Time from first event</th>
+<th>Input</th>
+<th>State change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0 s</td>
+<td>T1, A → B, 100.00, K9</td>
+<td>B has one payer. K9 is associated with A.</td>
+</tr>
+<tr>
+<td>0 s</td>
+<td>T1, identical revision</td>
+<td>The broker acknowledges another record. The retained revision prevents a second posting.</td>
+</tr>
+<tr>
+<td>10 s</td>
+<td>T2, D → B, 10.00, K9</td>
+<td>Two different payers, two accounts associated with K9.</td>
+</tr>
+<tr>
+<td>20 s</td>
+<td>T3, E → B, 5.00, K9</td>
+<td>Both distinct counts reach three. Wait for the pane to close.</td>
+</tr>
+<tr>
+<td>120 s</td>
+<td>T4, B → C, 90.00</td>
+<td>Only T1 is similar enough to T4. The relay on B has a ratio of 0.9 and lasts 120,000 ms.</td>
+</tr>
+</tbody>
+</table>
+<h3>Results to reconcile</h3>
+<p>Assume all four unique postings are eligible and in one pane, no other traffic for these tokens and the demo's single connectivity shard.</p>
+<table>
+<thead>
+<tr>
+<th>Display</th>
+<th>Expected value</th>
+<th>Explanation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Published / Canonical / Rejected</td>
+<td>5 / 4 / 0</td>
+<td>A duplicate is skipped without becoming a rejection. Closing markers are separate.</td>
+</tr>
+<tr>
+<td>Edge changes</td>
+<td>7</td>
+<td>Four transfers plus three card associations. None is a device link.</td>
+</tr>
+<tr>
+<td>Bounded adjacency</td>
+<td>4</td>
+<td>Four different senders each acquire one new retained recipient.</td>
+</tr>
+<tr>
+<td>Time-bucketed Union-Find</td>
+<td>4</td>
+<td>In time order, size 3 and size 4 trigger in each of two epochs. The representative and trigger transaction may vary with arrival order.</td>
+</tr>
+<tr>
+<td>Transaction velocity</td>
+<td>2</td>
+<td>B incoming and K9 associated accounts each have three postings and 11,500 minor units. These are two views of <strong>115 PLN</strong>.</td>
+</tr>
+<tr>
+<td>Fan-in / Shared identifier</td>
+<td>1 / 1</td>
+<td>B has three payers. K9 appears with three sender accounts. The count of legal holders remains unknown.</td>
+</tr>
+<tr>
+<td>One-hop neighborhood sketch</td>
+<td>2</td>
+<td>One estimate accompanies each distinct-count finding. Estimates need not equal three.</td>
+</tr>
+<tr>
+<td>Rapid relay</td>
+<td>1</td>
+<td>B is the subject. T1 and T4 are supporting references.</td>
+</tr>
+<tr>
+<td>Online signals</td>
+<td>15</td>
+<td>Sum of the seven observed algorithm counts. Fan-out, two-hop sketch, cycle and decline-to-post are absent.</td>
+</tr>
+</tbody>
+</table>
+<p>The two default starting observations are the relay and fan-in. Both start at B. With the full sample available B reaches C directly. A, D and E paid <strong>into</strong> B. They are not outward destinations. K9 was supplied by the payers, so the path B → K9 cannot be inferred. For this isolated graph each seed can produce five summaries and three target records for C. Expect up to 16 distinct built-in graph occurrences in this example. Redelivery can raise transport counts. A missing edge at evaluation can leave a seed with zero results. ANN may find another stored subject or no eligible candidate. The same seed subject is excluded.</p>
+<p>The Oracle property graph check for a custom file instead starts at the <strong>first posted sender A</strong>. Its sample can show A → B and A → K9. The difference from the graph worker's B → C sample is expected. The combined profile can retain several scoped features while replacing a prior result in the same family. Do not prescribe an exact vector publication count.</p>
+<h3>Repeat with one change</h3>
+<table>
+<thead>
+<tr>
+<th>Change</th>
+<th>Expected difference</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Change T4 to 64.99 PLN</td>
+<td>Similarity with T1 falls below 0.65. The rapid relay disappears. Fan-in still qualifies and can initiate follow-up.</td>
+</tr>
+<tr>
+<td>Change T3 to EUR</td>
+<td>The PLN pane has two distinct payers, EUR has one. The two threshold-based findings and their associated velocity and sketch rows disappear. The PLN relay still qualifies.</td>
+</tr>
+<tr>
+<td>Omit K9 from T3</td>
+<td>B still has three payers. The card now has two associated senders and fails the three-account test. One fewer edge is emitted.</td>
+</tr>
+<tr>
+<td>Append T4 revision 2 with <code>REVERSED</code> and a later time</td>
+<td>The transfer is deactivated. The earlier Flink match remains historical. Graph sampling can differ depending on when the projection applied the reversal.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ch1-2">From each processing step to the next</h2>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Evidence to inspect</th>
+<th>How to read an apparent discrepancy</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1. Submit</td>
+<td>Form feedback, Input transaction sample, run ID</td>
+<td>An accepted upload passed validation. A record can be visible in the prepared sample before acknowledgement. Single JSON prefers a chosen file over pasted text.</td>
+</tr>
+<tr>
+<td>2. Publish</td>
+<td>Pipeline → Kafka producer acknowledgements, partition counts, bytes</td>
+<td>The publisher batches and waits for acknowledgements. Bytes exclude Kafka framing. A target rate is a pacing request. Closing clocks are separate from submitted records.</td>
+</tr>
+<tr>
+<td>3. Validate</td>
+<td>Lifecycle and deduplication, Rejected or late records</td>
+<td>An equal or lower revision is ignored within retained state. Invalid input may be rejected before publication. A late valid revision can update the canonical record and edges while also producing a rejection. Published minus Canonical is not a rejection count.</td>
+</tr>
+<tr>
+<td>4. Detect</td>
+<td>Flink → Online signals, Watermark markers, individual rows</td>
+<td>Watermarks advance with valid event time. Windows close on timers. The committed observer sees results after successful checkpoints. Inspect the actual operator watermark if markers arrived but windows remain open.</td>
+</tr>
+<tr>
+<td>5. Project</td>
+<td>Graph edge projection or deactivations, Oracle property graph query</td>
+<td>Edge changes are Kafka events. The Oracle query is a separate filtered read. Check subject, direction, latest edge state and query bounds before comparing. The first nonempty API sample may predate projection catch-up.</td>
+</tr>
+<tr>
+<td>6. Enrich</td>
+<td>Oracle graph → Graph signals, Sampled edges, algorithm rows</td>
+<td>Check an eligible seed, then the seed cutoff, outgoing or shared relationships, worker delay and outbox. Algorithm tiles need only the committed graph topic. Sampled edges come from the separate API probe.</td>
+</tr>
+<tr>
+<td>7. Confirm persistence</td>
+<td>Pipeline → Oracle signal lookup</td>
+<td>The guided probe selects a taint summary. Custom uses the first sampled active graph result. The API must return the same ID at an equal or higher revision. Check the returned active flag.</td>
+</tr>
+<tr>
+<td>8. Assemble</td>
+<td>Combined online and graph vector or Materialized feature vector</td>
+<td>Guided requires a vector with both categories. Custom can show an earlier single-category vector until a combined sample arrives. Read each member's timestamp and scope. No count on this screen proves every occurrence was archived.</td>
+</tr>
+<tr>
+<td>9. Attribute</td>
+<td><a href="#ch6">Oracle SQL queries</a></td>
+<td>Copy the full transaction ID and use the actual replay event time. Historical membership and current instrument context answer separate questions. The dashboard has no customer registry editor or customer tab.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ch1-3">Detector decisions and downstream use</h2>
+<p>Each enabled Flink branch sees the same timely lifecycle stream. One detector's display order does not imply it triggered the next. All emitted observations can enter the signal journal and subject feature job. Only the two indicated online types initiate graph work by default. The matrix gives the key interpretation. Follow the linked references for exact feature names, timing, configuration and numerical examples.</p>
+<table>
+<thead>
+<tr>
+<th>Online UI row and wire ID</th>
+<th>Implementation decision</th>
+<th>What changes downstream</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Transaction velocity · <code>VELOCITY</code></td>
+<td>≥3 postings per subject, role and currency in an aligned five-minute pane. Sum minor units.</td>
+<td>Preserve inbound and outbound separately. A high count can involve one counterparty.</td>
+</tr>
+<tr>
+<td>Fan-in · <code>FAN_IN</code></td>
+<td>≥3 distinct senders for one receiver and currency in that pane.</td>
+<td><strong>Graph seed</strong> at pane end for the receiver. Compare the summary with same-pane volume.</td>
+</tr>
+<tr>
+<td>Fan-out · <code>FAN_OUT</code></td>
+<td>≥3 distinct receivers for a sender.</td>
+<td>Review dispersion against its incoming activity. It does not establish a matched path.</td>
+</tr>
+<tr>
+<td>Shared identifier · <code>SHARED_IDENTIFIER</code></td>
+<td>≥3 sending accounts on the same typed token in a currency pane.</td>
+<td>Attach to the token. Use actual contracts for identity. Associations already exist in CDC below threshold.</td>
+</tr>
+<tr>
+<td>One-hop neighborhood sketch · <code>NEIGHBORHOOD_SKETCH</code></td>
+<td>Estimate distinct neighbors with 128 registers. Emit alongside the qualifying diversity result.</td>
+<td>Preserve directional scope and read the relative standard error. The sketch is an estimate even while the exact list fits.</td>
+</tr>
+<tr>
+<td>Two-hop neighborhood sketch · same ID</td>
+<td>Count distinct endpoints of qualifying two-leg paths by initial sender and second-leg pane. Threshold the rounded estimate.</td>
+<td>Store under <code>TWO_HOP_RELAY:&lt;currency&gt;</code>. A one-hour path can contribute even without a ten-minute relay.</td>
+</tr>
+<tr>
+<td>Bounded adjacency · <code>BOUNDED_ADJACENCY</code></td>
+<td>New retained outgoing neighbor over 24 hours, oldest eviction above 128.</td>
+<td>Review recipient novelty and evidence. Prior history outside the retained set can change the interpretation.</td>
+</tr>
+<tr>
+<td>Decline followed by a posted transfer · <code>TEMPORAL_CEP</code></td>
+<td>Consume the latest eligible decline on first strictly later sender posting within five minutes.</td>
+<td>Inspect both IDs. No requirement for matching card, beneficiary, currency or amount.</td>
+</tr>
+<tr>
+<td>Rapid relay · <code>RAPID_RELAY</code></td>
+<td>A → B → C with increasing times, three accounts, same currency, positive amounts with min/max ≥0.65 and elapsed ≤10 min.</td>
+<td><strong>Graph seed</strong> at second leg for B. Keep individual occurrences. Multiple pairs compete for one unscoped profile slot.</td>
+</tr>
+<tr>
+<td>Three-transfer cycle · <code>CIRCULAR_TRANSFER_3</code></td>
+<td>A qualifying pair within one hour closes C → A later and within an hour of the first payment. Closing and first amounts must also meet 0.65.</td>
+<td>Review three ordered IDs on A. The pair need not qualify as rapid.</td>
+</tr>
+<tr>
+<td>Time-bucketed Union-Find · <code>TIME_BUCKETED_UNION_FIND</code></td>
+<td>Union non-self connections by receiver shard in fixed hourly and daily forests. Emit at first reach of three and higher power-of-two crossings.</td>
+<td>The representative's observation describes a fragment. Do not sum fragments, overlapping epochs or successive thresholds.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="#ch4">Implementation and state limits for all Flink providers</a> · <a href="#ch3">Window closure and correction semantics</a></p>
+<p>The graph worker uses active edges in a 24-hour lookback. It follows outgoing transfers and traverses associations in either direction. A sample with an additional vertex triggers the five built-in summaries even without a high-risk threshold. Taint, distance and rank can each publish up to eight additional subjects. Defaults limit expansion to two steps, 128 vertices and 32 observations per expanded vertex.</p>
+<table>
+<thead>
+<tr>
+<th>Oracle graph UI row and wire ID</th>
+<th>Calculation</th>
+<th>Use in a case</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Taint propagation · <code>GRAPH_TAINT</code></td>
+<td>Starting at 1, each step multiplies by a decayed relationship weight and 0.5. Discard values below 0.01 and returns to origin. Keep strongest path.</td>
+<td>Compare peak strength and number reached. A fresh transfer contributes 0.475. It is not a fraud probability.</td>
+</tr>
+<tr>
+<td>Taint target · <code>GRAPH_TAINT_TARGET</code></td>
+<td>Highest propagated score for each selected target.</td>
+<td>Follow its strongest path in that target's profile.</td>
+</tr>
+<tr>
+<td>Landmark distance · <code>GRAPH_LANDMARK_DISTANCE</code></td>
+<td>Breadth-first traversal measures reach, direct contacts and maximum shortest distance.</td>
+<td>Assess breadth within the sample. The example path leads to one farthest subject.</td>
+</tr>
+<tr>
+<td>Landmark target · <code>GRAPH_LANDMARK_TARGET</code></td>
+<td>Publish nearest targets by hop count.</td>
+<td>Distinguish two transfers from one shared-device route over two links.</td>
+</tr>
+<tr>
+<td>Personalized PageRank · <code>GRAPH_PERSONALIZED_PAGERANK</code></td>
+<td>Restart 0.15 at the seed, distribute 0.85 proportionally, return dangling mass to the seed. Stop by 10 rounds or L1 change ≤0.0001.</td>
+<td>Read rank, residual and iterations together. Several paths can reinforce a result.</td>
+</tr>
+<tr>
+<td>PageRank target · <code>GRAPH_PAGERANK_TARGET</code></td>
+<td>Rank other subjects relative to the same seed.</td>
+<td>Prioritize exploration within this sample. The evidence path cannot explain all contributions.</td>
+</tr>
+<tr>
+<td>Temporal community label · <code>GRAPH_TEMPORAL_LABEL</code></td>
+<td>Weighted outgoing neighbor votes with a 10% retention bonus, updated in identifier order until stable or capped.</td>
+<td>Read group size and final changes. A device can be a member. No membership roster or durable community ID is emitted.</td>
+</tr>
+<tr>
+<td>Structural embedding · <code>GRAPH_EMBEDDING</code></td>
+<td>Hash type, degree class and local structure into 32 dimensions and mix neighbor vectors twice.</td>
+<td>Compare structural descriptions. Norm alone is not similarity.</td>
+</tr>
+<tr>
+<td>Oracle nearest-neighbor distance · same embedding ID</td>
+<td>Optional cosine comparison with one other eligible stored vector at or before the cutoff.</td>
+<td>Smaller means more similar. The neighbor token can appear in evidence. No additional finding or threshold is implied.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="#ch5">Graph scoring, sampling, target selection and publication</a></p>
+<h2 id="ch1-4">Reading a discrepancy without guessing</h2>
+<ul>
+<li><strong>Two counts look identical.</strong> The two sketch rows share one wire algorithm. The ANN row reuses the embedding. The browser displays the count for the underlying algorithm, including matching deliveries, before the active sample filter. Do not sum the rows.</li>
+<li><strong>The dialog does not change as counts rise.</strong> The observer keeps the first matching active example per check. A later correction or withdrawal need not replace that example. Use the API and revision history to establish current state.</li>
+<li><strong>The account is absent from the sample table.</strong> Only the first 40 input records are kept for display. Copy full evidence IDs and look up the source. A bounded list is not proof of absence.</li>
+<li><strong>Markers are complete but a graph row is missing.</strong> The custom quiet period watches matching Kafka output. It does not wait for an empty Oracle work queue. Read the oldest pending work and the outbox before rerunning.</li>
+<li><strong>The same file gave different results.</strong> Replay shifts all times by a common offset. It preserves durations but can move events across five-minute, hourly or daily boundaries. Namespacing also changes hashes, sketch estimates and tie breaks. Without isolation, older state and the live watermark can suppress results.</li>
+<li><strong>A result appears unrelated.</strong> Run filtering uses typed subject prefixes or matching transaction/evidence IDs. Rejection attribution uses raw partition offset spans. Other writers inside those spans can contaminate a demo. Use a dedicated test stream and do not enter production identifiers.</li>
+</ul>
+<h2 id="ch1-5">Implementation map</h2>
+<p><a href="../signal-demo/src/main/resources/web/index.html">HTML layout</a> and <a href="../signal-demo/src/main/resources/web/demo.js">browser behavior</a> define controls, rendering and formatting. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoMain.java">DemoMain</a> routes requests. <a href="../signal-demo/src/main/java/io/bankstream/demo/StreamInput.java">StreamInput</a> validates and generates input. <a href="../signal-demo/src/main/java/io/bankstream/demo/StreamRouting.java">StreamRouting</a> chooses partitions and rewrites tokens. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoRunner.java">DemoRunner</a> publishes, observes and probes. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoEvidence.java">DemoEvidence</a> filters, counts and retains samples. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoSystem.java">DemoSystem</a> supplies readiness and job snapshots.</p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch2"><div class="number">CHAPTER 02 / 07</div><h1>Dashboard controls</h1>
+<p>Open the <a href="http://localhost:8082">Transaction Stream Lab</a> after starting the demo stack. Use <strong>Run guided scenario</strong> to see a known set of results, then use <strong>Transaction input</strong> to compare your own workloads. The dashboard observes Kafka records and queries the deployed Flink and Oracle-backed services. Every run has its own capture period and the dashboard displays the latest run. <a href="../signal-demo/README.md">Demo setup</a> · <a href="#ch3">Pipeline and downstream guide</a></p>
+<p>For a worked run with a downloadable input, expected outputs and an algorithm-by-algorithm explanation, start with the <a href="#ch1">dashboard field guide</a>. The <a href="#ch6">new customer views</a> are available through Oracle SQL separately from this run display.</p>
+<h2 id="ch2-0">Header and run controls</h2>
+<table>
+<thead>
+<tr>
+<th>UI element</th>
+<th>What it does or shows</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Banking stream signals</strong></td>
+<td>Identifies the application in the top bar.</td>
+</tr>
+<tr>
+<td><strong>Flink jobs</strong></td>
+<td>Opens the Flink Web UI in a new tab. Use it to inspect the full job topology, task status, and checkpoints. The link uses port 8081 on the dashboard host.</td>
+</tr>
+<tr>
+<td><strong>Service metrics</strong></td>
+<td>Opens the Spring Boot Prometheus scrape endpoint in a new tab. These counters and timers describe the service process across runs. The link uses port 8086 on the dashboard host.</td>
+</tr>
+<tr>
+<td><strong>Run guided scenario</strong></td>
+<td>Submits the built-in fixture. It includes a collection and forwarding pattern, shared device usage, a decline and retry, a cycle, a duplicate, and a reversal. It expects 25 published fixture records and 24 canonical revisions. The fixture itself includes a clock transaction.</td>
+</tr>
+<tr>
+<td><strong>Stop run</strong></td>
+<td>Appears during an active run. It requests a stop of the publisher or observer. Kafka retains acknowledged transactions and the running pipeline can continue processing them.</td>
+</tr>
+<tr>
+<td><strong>Skip to the lab</strong></td>
+<td>Keyboard shortcut from the header to the input and observation controls. It becomes visible when focused.</td>
+</tr>
+</tbody>
+</table>
+<p>The browser disables the run and submit buttons while a request or run is active. The server accepts one active run at a time. Opening another browser tab shows the same latest run. The two service links use the default host ports, so use the configured ports directly if the Compose deployment overrides them.</p>
+<h3>Run status and counts</h3>
+<table>
+<thead>
+<tr>
+<th>Display</th>
+<th>How to read it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Ready</strong></td>
+<td>The dashboard is ready to accept a run. Consult the service status below the Overview panel to see whether Flink and the Oracle-backed API are reachable.</td>
+</tr>
+<tr>
+<td><strong>Connecting</strong></td>
+<td>The runner is resolving Kafka topics and partitions and choosing the event-time range.</td>
+</tr>
+<tr>
+<td><strong>Publishing</strong></td>
+<td>The producer is sending the input. Kafka acknowledgements increase <strong>Published</strong> and the per-partition counts. The observer can collect downstream records while publication continues.</td>
+</tr>
+<tr>
+<td><strong>Collecting evidence</strong></td>
+<td>Publication has finished and the runner is collecting committed Kafka results and Oracle API observations. A windowed signal may appear after its watermark moves.</td>
+</tr>
+<tr>
+<td><strong>Run complete</strong></td>
+<td>The guided run met its expected checks and received all closing markers. For a custom run, the runner observed all closing markers and then a quiet period of about 15 seconds without new matching Kafka output.</td>
+</tr>
+<tr>
+<td><strong>Observation ended</strong></td>
+<td>The observation deadline expired. Inspect the partial results already captured. The demo default is 180 seconds from the post-publication observation phase. A service can publish a later result after the dashboard stops collecting.</td>
+</tr>
+<tr>
+<td><strong>Run failed</strong></td>
+<td>The runner stopped on an error. Read the text under the status and use the service dashboards or logs to locate the stage.</td>
+</tr>
+<tr>
+<td><strong>Stopping</strong></td>
+<td>The server has received a cancellation request. The Stop button stays disabled during cancellation. Pending acknowledgements may still change the counts.</td>
+</tr>
+<tr>
+<td><strong>Stopped</strong></td>
+<td>The runner ended after a stop request or interruption. Already acknowledged records remain in Kafka.</td>
+</tr>
+<tr>
+<td><strong>Published</strong></td>
+<td>Number of fixture or submitted records acknowledged by Kafka. The runner's extra per-partition closing markers have their own counters. The guided fixture's own clock transaction is included in its 25 inputs.</td>
+</tr>
+<tr>
+<td><strong>Canonical</strong></td>
+<td>Number of accepted canonical transaction revisions captured for this run. Multiple increasing revisions of one transaction can count separately. A same-revision retry can make the count lower than Published.</td>
+</tr>
+<tr>
+<td><strong>Observations</strong></td>
+<td>Number of observed checklist entries. Guided runs show observed over expected, typically 25 checks with nearest-neighbor search enabled or 24 with it disabled. Custom runs show the count alone. One checklist entry can represent many output records.</td>
+</tr>
+<tr>
+<td><strong>Producer rate</strong></td>
+<td>Average acknowledged records per second over the publication period. This measures the demo producer and broker acknowledgements. Flink processing speed, graph projection speed, and end-to-end delay have separate measurements.</td>
+</tr>
+</tbody>
+</table>
+<p>Use the status text together with the counts. <strong>Published</strong> increasing while <strong>Canonical</strong> holds steady can occur while Flink is catching up or waiting for the next checkpoint to commit results. A single input can produce several edges and signals, so an output count can exceed the input count. In the guided scenario the duplicate explains the expected difference of one between Published and Canonical.</p>
+<h2 id="ch2-1">Transaction input</h2>
+<p>The three source buttons switch the form underneath them. <strong>Generate</strong> creates a reproducible synthetic stream. <strong>Single JSON</strong> sends one transaction. <strong>JSON Lines</strong> validates and replays a file. The message area below the active form reports preparation, acceptance, stop requests, and validation or connectivity errors. <strong>Input accepted</strong> means the demo server staged the request. <strong>Published</strong> confirms the broker acknowledged records.</p>
+<h3>Generate</h3>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Transactions</strong></td>
+<td>Number of records to generate, from 1 through 1,000,000. The form starts at 1,000.</td>
+</tr>
+<tr>
+<td><strong>Target tx/s</strong></td>
+<td>Requested producer pacing from 0 through 100,000 records per second. Zero removes pacing so the producer can send as fast as the local stack accepts records. Check <strong>Producer rate</strong> for the measured outcome.</td>
+</tr>
+<tr>
+<td><strong>Distribution</strong></td>
+<td>Chooses how recipients or synthetic event timestamps are spread within the workload. It affects the detector input.</td>
+</tr>
+<tr>
+<td><strong>Random seed</strong></td>
+<td>Starting value for the deterministic generator. Using the same seed and generation settings repeats the amounts and account relationships under a new run namespace and clock. The initial seed is 42. The presets preserve the current seed.</td>
+</tr>
+<tr>
+<td><strong>Accounts</strong></td>
+<td>Size of the account population, from 2 through 100,000. The form starts at 100. A smaller pool makes repeated activity on the same accounts more likely.</td>
+</tr>
+<tr>
+<td><strong>Partition routing</strong></td>
+<td>Chooses how the producer assigns raw Kafka partitions. This is independent of the selected account or event-time distribution.</td>
+</tr>
+<tr>
+<td><strong>Partition number</strong></td>
+<td>Zero-based Kafka partition ID. It is editable for <strong>Pinned</strong> routing. The selected ID must exist on the broker.</td>
+</tr>
+<tr>
+<td><strong>Generate stream</strong></td>
+<td>Submits the selected settings and starts the run.</td>
+</tr>
+</tbody>
+</table>
+<p>The generator creates posted transactions in PLN with amounts from 100 through 25,000 minor units and assigns each consecutive group of four sender indices a synthetic device. A shared-device observation can therefore follow directly from the generator design. It picks distinct sender and receiver accounts for a transfer. Changing either the seed or the population can change which patterns appear. The generator produces the records as needed and the dashboard keeps a bounded input sample.</p>
+<table>
+<thead>
+<tr>
+<th>Distribution</th>
+<th>Effect on the input</th>
+<th>How to interpret a comparison</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Uniform</strong></td>
+<td>Recipients are drawn evenly from the account pool. Event timestamps are spread over a five-minute pane.</td>
+<td>Use as a baseline for activity and Kafka routing. A short run still has ordinary variation.</td>
+</tr>
+<tr>
+<td><strong>Zipf (long tail)</strong></td>
+<td>A recipient at rank <em>r</em> has weight proportional to (1/r^{1.07}). A few accounts receive many payments and the rest form a long tail.</td>
+<td>A higher <strong>Fan-in</strong> count can come from the chosen distribution. Inspect the supported subject and sender diversity.</td>
+</tr>
+<tr>
+<td><strong>Hotspot</strong></td>
+<td>About 85% of draws choose from the first 1% of recipients, with at least one hot recipient. The remaining draws use the full pool.</td>
+<td>Exercises concentrated activity and graph work around busy accounts. Compare it with Uniform using the same routing and volume to see the effect of recipient skew.</td>
+</tr>
+<tr>
+<td><strong>Burst</strong></td>
+<td>Uses uniform recipients while clustering about 80% of synthetic event timestamps into an eight-second span near the beginning of the pane. Remaining events are spread later in the pane.</td>
+<td>The concentration is in event time. <strong>Target tx/s</strong> still controls the producer's wall-clock pacing, so the two measurements can differ.</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Routing</th>
+<th>Where records go</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Transaction key</strong></td>
+<td>Hashes each transaction ID over the available raw partitions. On a fixed partition layout the same ID maps consistently. Single JSON and JSON Lines use this routing.</td>
+</tr>
+<tr>
+<td><strong>Even spread</strong></td>
+<td>Assigns generated records round-robin across available raw partitions. Compare the similar partition counts in Overview.</td>
+</tr>
+<tr>
+<td><strong>Skewed</strong></td>
+<td>Routes approximately 85% of generated records to the first partition and hashes the rest among the others. The observed share varies with the transaction IDs and sample size.</td>
+</tr>
+<tr>
+<td><strong>Pinned</strong></td>
+<td>Sends the entire generated run to the selected partition. With one available partition all four strategies place records there.</td>
+</tr>
+</tbody>
+</table>
+<p>Kafka partition routing affects broker intake and source parallelism. Flink can then repartition by a detector key such as a receiver. Even Kafka counts can therefore coexist with a hot detector key. See the <a href="../signal-demo/README.md#expand-a-running-demo-from-one-kafka-partition">safe partition expansion instructions</a> for an older single-partition setup.</p>
+<h3>Generator presets</h3>
+<p>A preset fills the form. Click <strong>Generate stream</strong> to start publishing.</p>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th style="text-align: right;">Transactions</th>
+<th style="text-align: right;">Target tx/s</th>
+<th style="text-align: right;">Accounts</th>
+<th>Distribution</th>
+<th>Routing</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Baseline</strong></td>
+<td style="text-align: right;">1,000</td>
+<td style="text-align: right;">1,000</td>
+<td style="text-align: right;">100</td>
+<td>Uniform</td>
+<td>Transaction key</td>
+</tr>
+<tr>
+<td><strong>Hot keys</strong></td>
+<td style="text-align: right;">10,000</td>
+<td style="text-align: right;">3,000</td>
+<td style="text-align: right;">1,000</td>
+<td>Hotspot</td>
+<td>Skewed</td>
+</tr>
+<tr>
+<td><strong>High load</strong></td>
+<td style="text-align: right;">100,000</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2,000</td>
+<td>Zipf (long tail)</td>
+<td>Even spread</td>
+</tr>
+</tbody>
+</table>
+<p>Use <strong>Hot keys</strong> to see a visibly uneven raw-partition chart as well as receiver concentration. The preset changes multiple variables. Adjust one control at a time if you want to attribute a difference to rate, routing, or recipient skew. Use <strong>High load</strong> to examine backlog and catch-up on your machine. The producer's input limits describe the experiment size and requested pacing. Use the measured rate, Flink backpressure, and downstream counts to assess what the deployment sustained.</p>
+<h3>Single JSON</h3>
+<ul>
+<li><strong>Choose a JSON file</strong> loads one UTF-8 transaction object up to 64 KiB. If a file is selected, it takes precedence over pasted text.</li>
+<li><strong>Or paste one transaction</strong> accepts the same object. Supply integer values for revision, event time, and minor units, and use the exact field names.</li>
+<li><strong>Load an example</strong> clears the file selection and fills the text field with a posted PLN transaction dated at the current browser time.</li>
+<li><strong>Isolate replay and shift event time</strong> is checked by default. It scopes imported identifiers to this run and shifts the event timestamps by a common offset. Revisions and intervals between events are preserved. Long identifiers or identifiers containing unsupported URL characters are hashed within the run namespace. Clear the checkbox to keep original IDs and timestamps.</li>
+<li><strong>Send transaction</strong> validates the input and starts a run. A single posted transaction can demonstrate canonicalization and graph edge projection. Fan-in, cycles, and other multi-event observations need additional qualifying evidence.</li>
+</ul>
+<p>The required fields are <code>transactionId</code>, <code>revision</code>, <code>eventTime</code>, <code>senderId</code>, <code>receiverId</code>, <code>amountMinor</code>, <code>currency</code>, and <code>status</code>. Use a nonnegative revision, a positive Unix timestamp in milliseconds, a nonnegative minor-unit amount, and a three-letter uppercase currency. Valid status values are <code>AUTHORIZED</code>, <code>POSTED</code>, <code>DECLINED</code>, <code>CANCELLED</code>, and <code>REVERSED</code>. Optional fields are <code>deviceId</code>, <code>cardId</code>, <code>ipId</code>, and <code>merchantId</code>. ID values can contain up to 128 characters and must be nonblank and free of control characters. Keep the same transaction ID across lifecycle changes and increase its revision. Follow the <a href="../signal-contracts/src/main/java/io/bankstream/contracts/TransactionEvent.java">transaction contract</a> and the <a href="../signal-demo/README.md#upload-transaction-data">demo example</a>.</p>
+<h3>JSON Lines</h3>
+<ul>
+<li><strong>JSON Lines file</strong> selects a UTF-8 file containing one complete transaction object per line. The upload accepts up to 250,000 records and 64 MiB total, with a 64 KiB limit per record.</li>
+<li><strong>Isolate replay and shift event time</strong> has the same behavior as for Single JSON. Clearing it lets you test original identifiers against existing state and original event times against the current watermark. Older accepted revisions can reach the canonical and graph topics while missing online detector windows.</li>
+<li><strong>Upload and run</strong> validates the entire file before publication. A malformed record, blank record line, or invalid transaction aborts validation. The message identifies the affected line when applicable. A final newline after the last object is supported.</li>
+</ul>
+<p>The replay shift preserves input ordering and relative event times. For clean event-time experiments, put earlier events and revisions first. If your file spans a long historical period, split it into smaller chunks so the shifted events and the closing marker fit within the demo broker's one-day future timestamp allowance. Use the dashboard's replay checkbox intentionally when comparing a rerun with the original input.</p>
+<h2 id="ch2-2">Observation tabs</h2>
+<p>The observation tabs show different views of the same captured run. They remain available during publishing and after the run stops. A signal row opens a dialog even while it is pending, so you can read the definition before evidence arrives.</p>
+<h3>Overview</h3>
+<ul>
+<li><strong>Kafka input</strong> opens Pipeline. Its count is the producer acknowledgements for the current run.</li>
+<li><strong>Flink detection</strong> opens Flink. Its count is matched run records observed on <code>signals.online.v1</code>.</li>
+<li><strong>Oracle graph</strong> opens Oracle graph. Its count is matched run records on <code>signals.graph.v1</code>.</li>
+<li><strong>Partition activity</strong> shows zero-based raw topic partitions and the number of input records acknowledged on each. The largest count sets the scale of the bars. Compare the printed counts for absolute volume or ratios between runs. The chart measures publication routing rather than lag or detector occupancy.</li>
+<li><strong>Observed signals</strong> lists observed Flink and Oracle observation types for this run. Click a type to inspect the representative sample.</li>
+<li>The <strong>Flink</strong> service indicator shows the accessibility of the job overview and the states of the demo jobs returned by Flink. <strong>Oracle service healthy</strong> means the Spring service's readiness endpoint returned <code>UP</code>. The indicator describes service readiness. A persisted signal lookup or neighborhood row gives record-level evidence.</li>
+<li>The progress bar shows the fraction of checklist observations for the guided run and the fraction of input records acknowledged for custom runs. A custom bar can reach 100% while downstream capture continues.</li>
+</ul>
+<h3>Flink</h3>
+<p><strong>Online signals</strong> counts run records observed on the online signal topic. <strong>Canonical revisions</strong> counts accepted input lifecycle records. <strong>Watermark markers</strong> shows observed canonical closing marker records over the number the runner expected to send, one per existing raw partition. These markers advance the inputs towards closing the pane. Window completion and publication still depend on the operators and a Kafka checkpoint. The marker count describes boundary progress across partitions for the demo. Use the Flink Web UI for operator watermark and checkpoint details.</p>
+<p>Each check row identifies a detector or sketch. <strong>Observed</strong> means the dashboard captured representative active evidence for the row. When a number appears next to Observed, it is the captured count for that wire algorithm. One-hop and two-hop sketches share the wire algorithm <code>NEIGHBORHOOD_SKETCH</code>, so their displayed counts can include both scopes. <strong>Pending</strong> indicates the runner can still collect results. An unfinished guided run can mark a required observation <strong>Missing</strong> after the deadline. <strong>No match</strong> means the capture has no matching sample, which is ordinary for a custom input.</p>
+<p>When Flink reports job IDs, <strong>Execution jobs</strong> lists them. Open a job to see vertices and counters in a dialog. <strong>Operator</strong> is a Flink job vertex and can represent a chain of operators. <strong>State</strong> describes that vertex's runtime status. <strong>Parallelism</strong> is its subtask count. <strong>Read</strong> and <strong>Written</strong> are cumulative record counters for the job execution, which can include earlier runs. <strong>Backpressure ms</strong> reports the accumulated time spent waiting for downstream capacity as exposed by Flink. An em dash means Flink supplied no usable value for the field. Read and written values can differ because operators filter, join, branch, or aggregate. Reopen the job dialog for an updated snapshot. <a href="#ch4">Flink detector reference</a></p>
+<h3>Pipeline</h3>
+<p>The counters in this tab show <strong>Published</strong>, <strong>Canonical</strong>, <strong>Rejected</strong>, <strong>Edge changes</strong>, and <strong>Feature vectors</strong> during the run. Each has a different unit. Published measures producer-acknowledged input records. Canonical counts accepted lifecycle revisions, Rejected counts emitted rejection records, Edge changes counts individual graph edge revisions, and Feature vectors counts materialized outputs for matching subjects.</p>
+<table>
+<thead>
+<tr>
+<th>Row</th>
+<th>What the dialog contains</th>
+<th>How to read it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Kafka producer acknowledgements</strong></td>
+<td>Acknowledged record count, size of serialized transaction payloads in bytes, and per-partition counts in Raw evidence.</td>
+<td>Use these values to verify the workload reached the broker. The bytes describe payload size before Kafka overhead and compression.</td>
+</tr>
+<tr>
+<td><strong>Lifecycle and deduplication</strong></td>
+<td>Published, canonical, and rejected counts.</td>
+<td>For the guided fixture, check 25 published and 24 canonical. For a custom stream, observing accepted canonical evidence is enough to mark the row observed.</td>
+</tr>
+<tr>
+<td><strong>Rejected or late records</strong></td>
+<td>A bounded sample of Kafka source positions and reasons. Source positions have topic, partition, and offset.</td>
+<td>Rejection can mean a raw record was invalid or that its time was behind the online watermark. A late revision can still be counted as canonical and can still update the graph. The guided run can complete with zero rejections.</td>
+</tr>
+<tr>
+<td><strong>Transfer and device edge deactivations</strong> or <strong>Graph edge projection</strong></td>
+<td>From, To, Relationship, and State for captured edges. Raw evidence provides the edge ID, transaction ID, revision, and event time.</td>
+<td>The guided check looks for reversal deactivations in both transfer and shared-device relationships. Custom runs expose a sample of edge revisions, including active or inactive edges. Higher revisions for one edge ID change its projected state.</td>
+</tr>
+<tr>
+<td><strong>Oracle property graph query</strong></td>
+<td>A neighborhood sample read through the Oracle-backed API.</td>
+<td>The guided run queries a fixture hub. A custom run queries the first posted sender seen by the capture. The dashboard requests up to 20 edges. A small or empty sample can reflect that subject, the cutoff, and graph limits.</td>
+</tr>
+<tr>
+<td><strong>Oracle signal lookup</strong></td>
+<td>The signal ID and revision read back from Oracle and its numeric features.</td>
+<td>Compare its ID and revision with published graph evidence. It confirms the service stored and returned a selected graph signal.</td>
+</tr>
+<tr>
+<td><strong>Combined online and graph vector</strong> or <strong>Materialized feature vector</strong></td>
+<td>A Kafka feature snapshot for a subject, with its scoped feature count and nested signal records.</td>
+<td>The guided run requires a sample combining online and graph evidence. Custom runs can show the first matching vector and prefer a combined sample if one arrives. Each member keeps its own time and scope. Several revisions can belong to the same subject.</td>
+</tr>
+</tbody>
+</table>
+<p>The two extra rows for acknowledgements and rejections appear in Pipeline but are outside the guided pass total. See the <a href="#ch3">processing and downstream reference</a> to trace an edge publication, retraction, or feature snapshot through the topics.</p>
+<h3>Oracle graph</h3>
+<p><strong>Graph signals</strong> counts matched graph-topic records. <strong>Sampled edges</strong> counts the API neighborhood rows the dashboard captured. These values refer to different operations. One seed can produce a summary and multiple target observations. The API sample is a verification query for a subject. Each graph detector can work from its own bounded neighborhood at the seed's event time.</p>
+<p>Open a graph row to inspect the seed or target subject, scope, coverage, evidence IDs, and metrics. Compare taint scores and PageRank ranks within the same seed and sample. Read landmark distance in hops, temporal label outputs in their local graph context, and nearest-neighbor distance as vector similarity. The structural embedding computes the graph vector. The nearest-neighbor row is based on a distance field in the embedding signal. A lower distance indicates more similar vectors for the selected comparison. Treat every output as detector evidence for downstream evaluation. <a href="#ch5">Oracle detector reference</a></p>
+<h2 id="ch2-3">Evidence dialogs and input sample</h2>
+<p>A detector dialog shows the stage, observation name, a short interpretation, and the sample's subject and scope. <strong>Bounded evidence</strong> appears when the signal sets <code>truncated</code>. Under that label, retained state or capped evidence can limit how much of the neighborhood, path, or activity is represented. Numeric tiles show available features with up to four decimal places. Expand <strong>Raw evidence</strong> for the full keys and captured values. For edge, rejection, and execution-job evidence, the dialog also forms a compact table.</p>
+<table>
+<thead>
+<tr>
+<th>Raw signal field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>signalId</code> and <code>revision</code></td>
+<td>Identity and version of this finding. Consumers can use the pair to deduplicate delivery and apply changes.</td>
+</tr>
+<tr>
+<td><code>algorithm</code></td>
+<td>Stable detector identifier on the wire. The dashboard can give multiple views of one identifier when scopes or fields differ.</td>
+</tr>
+<tr>
+<td><code>subjectId</code></td>
+<td>Entity the observation describes, typically a typed account or identifier.</td>
+</tr>
+<tr>
+<td><code>transactionId</code></td>
+<td>Associated transaction for observations tied to one source revision. Windowed or aggregate observations may leave it empty.</td>
+</tr>
+<tr>
+<td><code>eventTime</code></td>
+<td>Detector's business-time timestamp in Unix milliseconds. Its meaning depends on the detector, such as a window end, a closing transfer, or a seed cutoff.</td>
+</tr>
+<tr>
+<td><code>scope</code></td>
+<td>Optional discriminator for dimensions such as role and currency, hop profile, bucket, or shard. The feature view can keep distinct scopes of the same algorithm separately.</td>
+</tr>
+<tr>
+<td><code>features</code></td>
+<td>Numeric values defined by the detector. Check units, bounds, and direction in the detector chapter before comparing records.</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>Supporting identifiers such as input transaction IDs. Some graph observations include other kinds of identifiers, including a nearest neighbor. The evidence list is bounded.</td>
+</tr>
+<tr>
+<td><code>active</code> and <code>truncated</code></td>
+<td>An active record represents present evidence at its given revision. An inactive revision can retract earlier evidence. Truncation flags limited coverage or evidence according to the detector.</td>
+</tr>
+</tbody>
+</table>
+<p>Close a dialog with <strong>×</strong> or <strong>Escape</strong>. Focus returns to the row or job that opened it when that control is still present. Opening another observation shows its own sample. Captured samples explain the run while counters can continue to grow.</p>
+<p><strong>Input transaction sample</strong> expands the sent or planned fixture data retained by the dashboard. Custom runs retain up to 40 input records as they are prepared for publication. The displayed fraction gives the sample size relative to the planned input when the sample is smaller. Use <strong>Published</strong> for acknowledgements. The table shows Transaction ID, revision, sender, receiver, amount in display currency, status, and ISO UTC event time. It shortens run-prefixed identifiers for display. In Raw evidence, the full IDs include types and any run prefix. The footer shows the run ID and latest captured input event time in UTC.</p>
+<h2 id="ch2-4">Display behavior and sample limits</h2>
+<p>The header icon, decorative tracks, arrows and accent colors help locate controls. They do not measure throughput or risk. The status text and numeric values carry the meaning. The tabs change only the displayed panel. The active input form and selected observation panel can be changed independently.</p>
+<table>
+<thead>
+<tr>
+<th>Element or symptom</th>
+<th>What the implementation actually does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Status message and feedback beneath the input</td>
+<td>Run status comes from the shared server snapshot. Form feedback describes the last local request. A conflict response means another run holds the server. Reconnecting can leave previously rendered numbers on screen.</td>
+</tr>
+<tr>
+<td>Three stage cards, colored bars and <strong>Observed signals</strong> buttons</td>
+<td>Stage cards switch panels. A bar is scaled against the largest acknowledged partition count in this run. The list includes successful non-Pipeline checks only. Empty partition metadata can indicate a failed broker lookup.</td>
+</tr>
+<tr>
+<td><strong>How to read this tab</strong> and explanation under a check</td>
+<td>These are static help texts. The actual values come from the captured payload. Selecting a pending check can show help before evidence exists.</td>
+</tr>
+<tr>
+<td>Number tiles, status text and <strong>Raw evidence</strong></td>
+<td>The browser displays the first ten metric fields and formats numbers to at most four fractional digits. Expand JSON to see more precision and fields. A displayed zero can be a rounded value. Empty checks have no raw payload.</td>
+</tr>
+<tr>
+<td><strong>From</strong>, <strong>To</strong>, <strong>Relationship</strong>, <strong>State</strong></td>
+<td>Endpoints and relationship type describe an observed edge. Inactive deactivates the given edge ID at that revision. The same two endpoints can still have other active edges.</td>
+</tr>
+<tr>
+<td><strong>Kafka source position</strong>, <strong>Reason</strong></td>
+<td>Use topic, partition and offset to retrieve a retained source message. The lab follows raw rejections only. Projection quarantine is a separate topic. Up to 40 raw rejections and 40 distinct custom edge revisions are sampled.</td>
+</tr>
+<tr>
+<td><strong>Transaction</strong>, <strong>Rev</strong>, <strong>From</strong>, <strong>To</strong></td>
+<td>The original transaction token and its lifecycle revision, followed by sender and receiver account tokens. The browser shortens the run prefix. These fields do not establish legal ownership.</td>
+</tr>
+<tr>
+<td><strong>Amount</strong>, <strong>Status</strong>, <strong>Event time</strong></td>
+<td>The browser formats minor units using the currency's display precision. Status is the submitted lifecycle state. Time is ISO UTC, possibly shifted for replay. Card, IP, device and merchant tokens are not columns in this table.</td>
+</tr>
+<tr>
+<td>Footer and progress</td>
+<td>The footer timestamp is the largest input event time captured so far, including the guided clock where present. It is neither the last checkpoint nor a database freshness guarantee.</td>
+</tr>
+</tbody>
+</table>
+<h3>Refresh and capture clocks</h3>
+<p>The browser requests the current run again about one second after each response and polls system status about every five seconds. The server independently refreshes its service snapshot with an eight-second delay between attempts. During observation the runner tries outstanding Oracle probes roughly every two seconds. A job dialog issues one operator request when opened. Reopen it for a fresh reading. Only the current run's in-memory snapshot is presented.</p>
+<table>
+<thead>
+<tr>
+<th>Browser request</th>
+<th>Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /api/demo/run</code></td>
+<td>Read the latest run. A pending browser submission temporarily suppresses status refresh.</td>
+</tr>
+<tr>
+<td><code>POST /api/demo/run</code>, <code>DELETE /api/demo/run</code></td>
+<td>Start the guided fixture or request cancellation.</td>
+</tr>
+<tr>
+<td><code>POST /api/demo/generate</code></td>
+<td>Submit generator count, account population, seed, distribution, pacing and partition strategy.</td>
+</tr>
+<tr>
+<td><code>POST /api/demo/transaction?replay=true</code>, <code>POST /api/demo/jsonl?replay=true</code></td>
+<td>Send a JSON object or a newline-delimited body. Clearing replay sends <code>false</code>.</td>
+</tr>
+<tr>
+<td><code>GET /api/demo/system</code>, <code>GET /api/demo/flink?job=…</code></td>
+<td>Read cached service status and partition metadata or fetch an individual job snapshot.</td>
+</tr>
+</tbody>
+</table>
+<p>See the <a href="../signal-demo/src/main/resources/web/demo.js">browser renderer</a>, <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoEvidence.java">capture logic</a> and <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoSystem.java">service probes</a>.</p>
+<h2 id="ch2-5">Guided reading sequence</h2>
+<ol type="1">
+<li>Run the fixture and watch <strong>Published</strong> and <strong>Canonical</strong>. The expected 25-to-24 difference demonstrates deduplication.</li>
+<li>Open <strong>Overview</strong> and review the partition counts. Guided input is deliberately sent through one raw partition. The Flink tab shows the additional closing markers used across the broker's partitions.</li>
+<li>Open <strong>Flink → Three-transfer cycle</strong>. Read the evidence IDs in order and compare them with the relevant entries in the input sample. Revisit <strong>Fan-in</strong> to see an example of a windowed account-level result.</li>
+<li>Open <strong>Pipeline → Transfer and device edge deactivations</strong>. Match the inactive edge records to the reversed transaction. Open <strong>Oracle property graph query</strong> to view the returned neighborhood.</li>
+<li>Open <strong>Oracle graph</strong> and compare a seed summary with a target observation. Then open <strong>Pipeline → Combined online and graph vector</strong> to see how scoped features for one subject reach downstream consumers.</li>
+<li>Generate a Baseline stream and another run using only one changed setting. Compare partition counts, observed signal volumes, and the observation timeline. For an original-timestamp replay, read <strong>Rejected or late records</strong> alongside the canonical count.</li>
+</ol>
+<p>For operational and implementation detail, continue with the <a href="#ch3">pipeline reference</a>, <a href="#ch4">Flink detector reference</a>, or <a href="#ch5">Oracle detector reference</a>.</p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch3"><div class="number">CHAPTER 03 / 07</div><h1>Processing steps</h1>
+<p><a href="#ch2">Dashboard reference</a> · <a href="#ch4">Flink detector reference</a> · <a href="#ch5">Oracle detector reference</a></p>
+<p>The Transaction Stream Lab publishes input and collects evidence from Kafka and the Spring Boot read API. The Flink jobs, Oracle projection, graph worker, and dashboard advance independently. A row in one stage confirms that stage's output. Follow the identifiers across stages to see what happened next.</p>
+<div class="flow"><div><strong>1 · Intake</strong><span>Dashboard → raw Kafka → Flink validation</span></div><div><strong>2 · Online</strong><span>Accepted revisions → edge changes and detector findings. Invalid or late records → rejection channel.</span></div><div><strong>3 · Oracle</strong><span>Transactions, edges and signals → projection → graph worker → outbox → graph signals → projection</span></div><div><strong>4 · Consumption</strong><span>Online and graph signals → feature job → Kafka vectors. Dashboard reads the topics and probes the Oracle API.</span></div></div>
+
+<h2 id="ch3-0">1. Input preparation</h2>
+<p>The guided scenario has a predictable set of patterns. The generator produces unique posted transfers with a seeded choice of recipients, senders, amounts, and event times. An upload can contain a single transaction revision or one JSON object per line. The demo validates the entire upload before publishing and uses a temporary file for reading the validated records. Use the <a href="#ch2">dashboard reference</a> for input limits, controls, and examples.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>How to interpret it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>transactionId</code> and <code>revision</code></td>
+<td>Identify a lifecycle occurrence and the version of that occurrence. A revision carries the complete replacement transaction. A repeated or lower revision is stale while the current revision is in Flink state.</td>
+</tr>
+<tr>
+<td><code>senderId</code> and <code>receiverId</code></td>
+<td>Opaque account identifiers. The graph and signals expose them as typed IDs, such as <code>ACCOUNT:&lt;token&gt;</code>.</td>
+</tr>
+<tr>
+<td><code>deviceId</code>, <code>cardId</code>, <code>ipId</code>, <code>merchantId</code></td>
+<td>Optional observed identifiers. Matching identifiers create typed associations. Treat the association as evidence of a shared attribute.</td>
+</tr>
+<tr>
+<td><code>amountMinor</code> and <code>currency</code></td>
+<td>Nonnegative integer amount in the currency's minor unit and a three-letter uppercase currency code. Interpret same-currency amounts together. A value of <code>1895</code> in PLN means PLN 18.95.</td>
+</tr>
+<tr>
+<td><code>status</code></td>
+<td><code>AUTHORIZED</code>, <code>POSTED</code>, <code>DECLINED</code>, <code>CANCELLED</code>, or <code>REVERSED</code>. The current revision's status determines whether it contributes an active transfer in the Oracle graph.</td>
+</tr>
+<tr>
+<td><code>eventTime</code></td>
+<td>Business time in epoch milliseconds. Event-time windows and ordering use this value. The dashboard can run a synthetic clock ahead of wall time for repeated experiments.</td>
+</tr>
+</tbody>
+</table>
+<p>With <strong>Isolate replay and shift event time</strong> on, the demo scopes the transaction and entity identifiers under the run ID and shifts the earliest timestamp to the new pane. It preserves the time intervals, revisions, and relationships. Long or path-unsafe IDs get a stable hashed suffix in that namespace. With isolation off, the submitted IDs and timestamps remain in use. This is useful for showing a retry, an updated revision of a previously submitted payment, or a late historical file. The same IDs can interact with prior state. The broker and demo limit how far the replay and its closing marker can run ahead of wall time. <a href="../signal-contracts/src/main/java/io/bankstream/contracts/TransactionEvent.java">Transaction contract</a> · <a href="../signal-demo/src/main/java/io/bankstream/demo/StreamRouting.java">Replay and routing code</a></p>
+<h2 id="ch3-1">2. Kafka publication and partition assignment</h2>
+<p>The runner first reads the end of each raw partition to find the newest tail timestamp in the demo broker. It records the current end offsets of the output topics before starting publication. This gives the observation window a starting point. The current snapshot is held by the dashboard process and covers its latest run.</p>
+<ul>
+<li><strong>Published</strong> increments when Kafka acknowledges a submitted record. The producer uses idempotence and <code>acks=all</code> and waits for each batch of sends. The requested rate controls pacing, and the displayed producer rate comes from acknowledged count and publisher duration.</li>
+<li><strong>Kafka partition activity</strong> shows the actual raw destination of acknowledged records. Kafka preserves order within a partition. Flink later repartitions by transaction ID for lifecycle processing and by other keys for detector state. A raw partition number is different from a Flink task, an Oracle graph neighborhood, or a Union-Find shard.</li>
+<li><strong>Keyed</strong> hashes <code>transactionId</code>. Successive revisions of one ID follow the same route with a stable partition count. <strong>Even</strong> rotates generated records through partition IDs. <strong>Skewed</strong> uses a stable hash to send roughly 85% of generated keys to the first partition. <strong>Pinned</strong> sends to the one selected partition. Uploads use keyed routing and the guided fixture sends its submitted events to partition 0.</li>
+<li><strong>Stop run</strong> asks the runner to stop further publication or observation. Sends already acknowledged remain in Kafka. A partially published run can still write its internal closing markers and produce downstream records.</li>
+</ul>
+<p>One partition shows the behavior of a single input lane. For a useful routing comparison, use several partitions and repeat the same seeded workload with different routing choices. <strong>Hotspot</strong> and <strong>Zipf</strong> change which accounts receive payments. They can concentrate Flink or Oracle work even when Kafka acknowledgments look evenly distributed. Increasing the partitions in an existing topic can remap new keyed records. Finish an experiment before changing the partition count. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoRunner.java">Demo runner</a> · <a href="../signal-demo/README.md">Docker guide and partition expansion</a></p>
+<h3>Topic and record keys</h3>
+<table>
+<thead>
+<tr>
+<th>Topic</th>
+<th>Kafka key</th>
+<th>Record and next reader</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>transactions.raw.v1</code></td>
+<td><code>transactionId</code></td>
+<td>Transaction revision produced by the demo or another producer. The transaction job reads it.</td>
+</tr>
+<tr>
+<td><code>transactions.canonical.v1</code></td>
+<td><code>transactionId</code></td>
+<td>Accepted revision. The Oracle projection and demo capture read it.</td>
+</tr>
+<tr>
+<td><code>transactions.rejected.v1</code></td>
+<td>Raw source position</td>
+<td>Decode or lateness record. The demo matches its position against the acknowledged ranges for the run.</td>
+</tr>
+<tr>
+<td><code>graph.edges.v1</code></td>
+<td><code>edgeId</code></td>
+<td>Active edge revision or deactivation. The Oracle projection applies it to the property graph tables.</td>
+</tr>
+<tr>
+<td><code>signals.online.v1</code></td>
+<td><code>signalId</code></td>
+<td>Online observation. Oracle stores it and can treat configured algorithms as seeds. The feature job can incorporate it.</td>
+</tr>
+<tr>
+<td><code>signals.graph.v1</code></td>
+<td><code>signalId</code></td>
+<td>Oracle graph observation or retraction produced by the outbox relay. The signal projection and feature job both consume it.</td>
+</tr>
+<tr>
+<td><code>signals.features.v1</code></td>
+<td><code>subjectId</code></td>
+<td>Compacted, scoped feature vector for a typed entity. The dashboard and downstream evaluator can read it.</td>
+</tr>
+<tr>
+<td><code>projection.rejected.v1</code></td>
+<td>Projection source position</td>
+<td>Malformed record seen by the Oracle projection. This is available in Kafka separately from the dashboard's raw rejection count.</td>
+</tr>
+</tbody>
+</table>
+<p>Use the full identifier and revision when tracing a record across topics. Result records follow their own partition keys. Comparing raw input partition 0 with result partition 0 does not identify a lineage. <a href="../signal-contracts/src/main/java/io/bankstream/contracts/Topics.java">Topic constants</a> · <a href="../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java">Projection subscribers</a></p>
+<h2 id="ch3-2">3. Flink validation, canonical revisions, and rejections</h2>
+<p>The Kafka reader attaches the raw record's topic, partition, and offset as <code>position</code>. It validates the JSON contract and checks event time. The raw Kafka reader rejects a null Kafka value, unreadable JSON or invalid fields, and a timestamp beyond its accepted range. For a record with a positive Kafka timestamp, the payload event time can be at most five minutes ahead of that timestamp. The demo explicitly stamps Kafka CreateTime using the payload time.</p>
+<p>The lifecycle operator keys state by transaction ID and keeps the latest revision and a flag for whether it has seen a qualifying post online. Its default deduplication retention is 48 hours of processing time, updated on writes. A higher revision is accepted even if its event time is earlier. The watermark then decides event-time eligibility.</p>
+<table>
+<thead>
+<tr>
+<th>Case</th>
+<th>Canonical record</th>
+<th>Graph update</th>
+<th>Online detector input</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Null or unreadable raw record</td>
+<td>None</td>
+<td>None</td>
+<td>None. The raw rejection contains a reason and source position.</td>
+</tr>
+<tr>
+<td>Same or lower revision in retained state</td>
+<td>None</td>
+<td>None</td>
+<td>None. The stale or duplicate counter can increase.</td>
+</tr>
+<tr>
+<td>New revision with event time later than the current watermark</td>
+<td>Published</td>
+<td>Changes for applicable posted edges</td>
+<td>Eligible branches can evaluate it. Most require its first qualifying post.</td>
+</tr>
+<tr>
+<td>New revision at or before the current watermark</td>
+<td>Published</td>
+<td>Changes for applicable posted edges</td>
+<td>Skipped by online detectors. A <code>PAST_ONLINE_WATERMARK</code> rejection is also published.</td>
+</tr>
+</tbody>
+</table>
+<p>One record can count toward <strong>Canonical</strong> and <strong>Rejected</strong>. A late revision still updates the accepted lifecycle and can change the Oracle graph. A duplicate drops earlier, so the gap between <strong>Published</strong> and <strong>Canonical</strong> can include deduplication, validation failures, or records still in flight. This gap is best interpreted after the closing markers appear and Flink has caught up. <a href="../signal-flink/src/main/java/io/bankstream/flink/KafkaTransactionReader.java">Raw decoder</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/CanonicalLifecycle.java">Lifecycle operator</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/FlinkOptions.java">Flink options</a></p>
+<h3>Read event time and the clocks</h3>
+<p>The online source generates bounded out-of-orderness watermarks with a two-second default and a 15-second idle timeout. A watermark is Flink's progress through event time, derived from source partitions. A slow active partition can hold a window open. Timer-based detectors can emit after the watermark advances, even after the publisher has finished its business records. As windows close, a newly delivered event can be late even if it is valid JSON and was just acknowledged by Kafka. <a href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/dev/datastream/event-time/generating_watermarks/">Flink event-time watermarks</a></p>
+<p>After publication, the runner sends an internal <code>AUTHORIZED</code> closing record at an event-time boundary plus a three-second margin, or later when needed for the previous tail. It writes one marker to each discovered raw partition. The dashboard excludes these internal markers from <strong>Published</strong> and <strong>Canonical</strong> and shows their canonical arrivals separately as watermark-marker progress. The guided fixture's own <code>watermark</code> row is part of its 25 submitted events and is counted in that fixture. The marker observations show that those records crossed the lifecycle stage. Downstream detector, projection, and outbox work can still be active.</p>
+<p>The demo reads committed Kafka output. Flink's online sink commits its transactional records as part of successful checkpoints. The default configured checkpoint interval is one second. The browser refresh cadence and the checkpoint interval both affect when a result becomes visible. They are separate from the event's business time and the Oracle worker delay. <a href="https://nightlies.apache.org/flink/flink-docs-release-1.20/docs/connectors/datastream/kafka/">Flink Kafka delivery guarantees</a></p>
+<h2 id="ch3-3">4. Graph edges and online signals</h2>
+<p>A posted revision can emit one directed <code>TRANSFER</code> from sender to receiver and up to four typed associations originating at the sender. The associations are <code>SHARED_DEVICE</code>, <code>SHARED_CARD</code>, <code>SHARED_IP</code>, and <code>SHARED_MERCHANT</code> when their identifiers are present. Edge identity is stable for the transaction ID and relationship type. A higher revision can replace an edge's endpoint or emit <code>active=false</code> for a relationship that the new transaction no longer supplies. A reversal of a posted payment with a device can therefore emit two deactivations. <strong>Graph edges</strong> counts these change records, including revisions to the same edge.</p>
+<p>The online branches observe different slices of the eligible stream. Counters, sketches, adjacency, epoch connectivity, and motifs use first qualifying posts. The CEP branch also sees eligible declines. Several detectors can emit for the same payment. A later correction updates the canonical and edge streams, while first-post observations remain in detector history. The detector reference specifies which signals are pane totals, threshold crossings, approximate cardinalities, paths, or bounded graph structure. <a href="#ch4">Flink detectors</a></p>
+<h3>Read a signal record</h3>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Use in interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>algorithm</code></td>
+<td>Name of the detector and meaning of its feature keys. Interpret each detector separately.</td>
+</tr>
+<tr>
+<td><code>subjectId</code></td>
+<td>Typed entity the result is about. It can be a receiving account, device, transfer origin, seed, or graph target, depending on the algorithm.</td>
+</tr>
+<tr>
+<td><code>scope</code></td>
+<td>Optional detector-specific context such as direction, currency, sketch type, or epoch. Compare compatible scopes.</td>
+</tr>
+<tr>
+<td><code>transactionId</code></td>
+<td>Optional focal transaction. A five-minute aggregate or entity observation may have no single focal transaction.</td>
+</tr>
+<tr>
+<td><code>eventTime</code></td>
+<td>The observation's business-time cutoff or relevant event time. Use the detector reference to read pane end versus leg time versus graph seed cutoff.</td>
+</tr>
+<tr>
+<td><code>signalId</code>, <code>revision</code>, and <code>active</code></td>
+<td>Stable occurrence identifier, version, and validity. Consumers can use <code>(signalId, revision)</code> for idempotent application. A newer inactive revision invalidates that occurrence. The built-in online detectors emit active revision 1. Oracle outputs inherit the seed's revision.</td>
+</tr>
+<tr>
+<td><code>features</code></td>
+<td>Numeric measurements and diagnostics with detector-specific units. The meaning of <code>150</code> can be 150 minor units, milliseconds, or a count depending on the key.</td>
+</tr>
+<tr>
+<td><code>evidence</code> and <code>truncated</code></td>
+<td>Supporting IDs and a coverage flag. Evidence often holds transaction IDs and can also contain a related entity ID for a graph finding. A true flag can indicate capped state, sampled evidence, bounded graph work, or an approximation. Use it when ranking confidence or following links.</td>
+</tr>
+</tbody>
+</table>
+<p>Online observations are explanations of behavior such as shared counterparties or rapid movement. Oracle seeds come from known online patterns, so derived graph results inherit their context. The demo exposes signals and materialized features for a downstream evaluator. Fraud classification and payment decisions belong to that separate evaluation stage. <a href="../signal-contracts/src/main/java/io/bankstream/contracts/Signal.java">Signal contract</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/SignalOutput.java">Online signal factory</a></p>
+<h2 id="ch3-4">5. Oracle projection and graph follow-up</h2>
+<p>The Spring Boot projection creates separate Kafka consumers for canonical transactions, graph edges, online signals, and graph signals. It applies the valid batch to Oracle and commits Kafka offsets afterward. A retry can reread a batch. Oracle keys and revision predicates stop replayed updates from replacing newer state. A malformed downstream wire record can go to <code>projection.rejected.v1</code>, which is separate from the raw rejection count in the dashboard.</p>
+<table>
+<thead>
+<tr>
+<th>Oracle data</th>
+<th>What it contains</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>bs_transaction</code></td>
+<td>The highest projected revision of each transaction ID and its payload. The canonical Kafka topic carries the accepted revision sequence.</td>
+</tr>
+<tr>
+<td><code>bs_vertex</code>, <code>bs_graph_edge</code>, and <code>bs_transaction_graph</code></td>
+<td>Typed endpoints and the highest projected edge revision, exposed to SQL Property Graph queries. The active flag controls query eligibility.</td>
+</tr>
+<tr>
+<td><code>bs_signal_revision</code> and <code>bs_signal_current</code></td>
+<td>Signal payload history keyed by ID and revision, and a projection of the highest revision per ID. The current table also tracks the graph worker's processed seed revision.</td>
+</tr>
+<tr>
+<td><code>bs_graph_outbox</code></td>
+<td>Durable pending graph outputs and previous output records used when producing retractions.</td>
+</tr>
+<tr>
+<td><code>bs_graph_embedding</code></td>
+<td>Latest stored vector per subject when Oracle nearest-neighbor search is enabled.</td>
+</tr>
+</tbody>
+</table>
+<p>By default, the worker takes <strong>FAN_IN</strong> and <strong>RAPID_RELAY</strong> seeds after they are projected into Oracle. The demo waits five seconds from the seed's database update and polls on a one-second fixed delay between runs of the worker. The settle delay gives the independent edge consumer time to catch up. It is a timing policy and can be exceeded under load. A single database read-only transaction provides a consistent view for the bounded traversal. The cutoff filters the business time of the currently projected edge revisions. Query results can therefore change when a higher edge revision replaces the previously projected one. <a href="../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java">Oracle projection code</a> · <a href="../signal-demo/compose.yaml">Demo Compose settings</a> · <a href="#ch5">Oracle detector reference</a></p>
+<p>For an eligible seed, the worker stages graph observations and advances the seed's work revision atomically in Oracle. The outbox relay posts records to Kafka and marks them published after broker acknowledgment. A crash between those actions can deliver an existing ID and revision again. A new seed revision can also retract previously active outputs that no longer appear in its new results. Expect downstream consumers to apply revisions idempotently. Seed IDs and revisions control when the worker reevaluates results. Edge-only changes update the underlying graph, so read existing graph results with their seed cutoff, evidence, and coverage limits. <a href="../signal-service/src/main/java/io/bankstream/service/GraphWorker.java">Graph worker</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Oracle store</a></p>
+<h2 id="ch3-5">6. Feature vectors and read API</h2>
+<p>The independent Flink feature-view job consumes the online and graph signal topics with committed isolation. It groups by typed subject ID and stores one observation per family. The family key is <code>algorithm</code> when scope is absent and <code>algorithm/scope</code> when scope exists. This lets a subject retain, for example, different currency and direction counters in one vector.</p>
+<p>For an existing signal ID, a higher revision replaces the prior version. Across different active occurrences in a family, a newer event time wins, with a lexicographically greater signal ID breaking equal-time ties. An inactive revision removes the value when it refers to the selected occurrence. The job coalesces updates with a default 100 ms processing-time flush and a default 24-hour processing-time state retention. Kafka transaction visibility follows the feature job's own checkpoint. Expect vector counts to differ from both input event counts and signal counts.</p>
+<p>The job retains up to 64 families per subject. It rejects a feature input bigger than 16 KiB and applies a 512 KiB budget to the included signal payloads. The emitted vector can mark <code>truncated=true</code> when the family or payload budget limits it. Entries are considered by descending business time, then family name. <code>asOf</code> is the maximum stored event time at flush, including a retained inactive entry. Read each nested signal's timestamp to judge its own freshness. <code>emittedAt</code> uses processing time and <code>retentionMillis</code> describes the configured state retention. The topic is keyed by subject and provisioned as compacted with deletion retention. A compacted value is the latest published vector, so a quiet subject's old payload can persist past an individual feature's useful age. <a href="../signal-flink/src/main/java/io/bankstream/flink/view/FeatureViewJob.java">Feature-view job</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/view/FeatureView.java">Feature assembly rules</a> · <a href="../ops/create-topics.sh">Kafka topic provisioning</a></p>
+<p>The Oracle read API and the compacted topic provide distinct views of the evidence. The API can return the highest signal revision by ID, the latest revisions by subject, or the newest active observation per detector and scope. The Oracle features endpoint filters inactive occurrences before choosing the newest currently active one, so it can return an older active occurrence when a newer one was retracted. The Flink Kafka vector drops the selected retracted value and waits for another eligible update. These views can legitimately differ in timing and contents.</p>
+<table>
+<thead>
+<tr>
+<th>API route under <code>/api/v1</code></th>
+<th>How to use it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/signals/{signalId}</code></td>
+<td>Check whether the graph signal seen on Kafka has arrived in Oracle and compare the latest revision and active flag.</td>
+</tr>
+<tr>
+<td><code>/entities/{subjectId}/signals</code></td>
+<td>Read current revisions of multiple occurrences for a subject, including inactive entries.</td>
+</tr>
+<tr>
+<td><code>/entities/{subjectId}/features</code></td>
+<td>Read the newest active observation in each detector and scope family.</td>
+</tr>
+<tr>
+<td><code>/entities/{subjectId}/neighborhood</code></td>
+<td>Read active outgoing transfer edges and eligible identifier associations around one entity. Time bounds are epoch milliseconds. The default range is 24 hours, the maximum is seven days, and the result limit is 1–200. <code>limitReached</code> means the returned size equals the requested limit.</td>
+</tr>
+</tbody>
+</table>
+<p>The dashboard's Oracle evidence includes a neighborhood sample and a signal lookup it actually observed. The demo asks for at most 20 neighborhood edges and samples one subject. For a guided run this starts from <code>hub-a</code>. In a custom run it starts from the first observed posted sender. Use subject, timestamp, relationship, and revision together. Look up the wire format and endpoint defaults in the <a href="../docs/openapi.yaml">OpenAPI contract</a> and <a href="../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java">query controller</a>.</p>
+<h3>Customer queries after projection</h3>
+<p>The <a href="#ch6">Oracle 26ai customer views</a> use the latest canonical transaction projection for event-time attribution. This lookup works independently of edge or signal arrival. Use the full transaction ID and the effective date carried by the replay. A profile starts from today's registry links and adds recent active signal revisions on those instruments. There is no automatic customer master in the lab. Joining today's account owner directly to a historical payment can assign it to the wrong person. See the <a href="#ch1">five-input investigation</a> and <a href="#ch7">production reconciliation plan</a>.</p>
+<h2 id="ch3-6">7. Trace the guided example</h2>
+<p>Use the source transaction table to locate the suffixes below. The run ID prefix changes on every launch. The examples use <code>T</code> for the start of the five-minute business-time pane. Values come from the <a href="../signal-demo/src/main/java/io/bankstream/demo/Scenario.java">fixture definition</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Trace</th>
+<th>Follow it through the dashboard</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Publication and revision handling</strong></td>
+<td>Find the duplicate <code>reversal</code> revision 1. The guided check expects 25 published fixture records and 24 distinct accepted revisions. The later reversal revision 2 is a separate accepted revision.</td>
+</tr>
+<tr>
+<td><strong>Decline then post</strong></td>
+<td>A checkout attempt is declined 10 seconds after <code>T</code>. A separate posted transfer from the same retry account follows at 15 seconds. Open <strong>Decline followed by a posted transfer</strong> and compare the two evidence IDs. The guided interval is 5,000 ms.</td>
+</tr>
+<tr>
+<td><strong>Cycle</strong></td>
+<td><code>circle-a-b</code>, <code>circle-b-c</code>, and <code>circle-c-a</code> are ordered legs 170, 173, and 176 seconds after <code>T</code>. In the cycle finding, <code>duration_ms</code> is 6,000. The closing amount of 9,700 minor units divided by the opening 10,000 gives <code>closing_amount_similarity</code> of 0.97.</td>
+</tr>
+<tr>
+<td><strong>Collection and relay</strong></td>
+<td>Three payers send to <code>hub-a</code> in the pane and share an observed device. Later transfers leave the hub. Open <strong>Fan-in</strong>, <strong>Shared identifier</strong>, and <strong>Rapid relay</strong>, and check the recorded subjects and evidence. The first sampled signal for a detector can be another matching observation from the same run.</td>
+</tr>
+<tr>
+<td><strong>Edge deactivation</strong></td>
+<td>The posted <code>reversal</code> creates an active transfer and device association. Revision 2 deactivates both using the same edge IDs. In <strong>Pipeline</strong>, inspect <code>active=false</code>, the higher revision, and the relationship type. The Oracle active neighborhood filter excludes deactivated edges.</td>
+</tr>
+<tr>
+<td><strong>Oracle graph and combined output</strong></td>
+<td>Follow a projected fan-in or relay seed to Oracle results such as landmark distance or PageRank. Compare an Oracle signal lookup to the Kafka signal ID and revision. Open the combined vector and expand its nested signals. Check that the selected subject matches and that each family retains its own scope and timestamp.</td>
+</tr>
+</tbody>
+</table>
+<p>The fixture tests exercise 24 canonical revisions, detector coverage, and the reversal in embedded Flink. They also apply Oracle graph analyzers to an in-memory sample built from the emitted edges. The live demo additionally checks the broker, Oracle SQL queries, nearest-neighbor distance when enabled, and the materialized feature stream. <a href="../signal-demo/src/test/java/io/bankstream/flink/DemoFixtureIT.java">Fixture integration test</a></p>
+<h2 id="ch3-7">8. Interpret a partial result or heavy run</h2>
+<table>
+<thead>
+<tr>
+<th>What the dashboard shows</th>
+<th>Where to investigate</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Published</strong> grows while <strong>Canonical</strong> stays at zero</td>
+<td>Confirm the transaction job is running. Look at source operators and Kafka partition assignment. Check raw rejections and the next completed checkpoint.</td>
+</tr>
+<tr>
+<td><strong>Canonical</strong> grows and an online detector remains quiet</td>
+<td>Check transaction status and watermark eligibility, the algorithm's required shape, currency and window, and the corresponding operator. Multi-account thresholds and ordered transfer patterns require multiple eligible observations.</td>
+</tr>
+<tr>
+<td>Rejection records have <code>PAST_ONLINE_WATERMARK</code></td>
+<td>Compare the input event timestamps with the running demo clock. Use isolated replay for a new event-time experiment. Expect canonical and edge outputs even for these late revisions.</td>
+</tr>
+<tr>
+<td>Flink signals arrive, but Oracle graph observations are missing</td>
+<td>Look for a qualifying fan-in or relay seed. Check projection lag, the settle delay, graph worker logs and outbox metrics. Confirm there are active edges in the seed's lookback window.</td>
+</tr>
+<tr>
+<td><strong>Oracle nearest-neighbor distance</strong> is missing</td>
+<td>Check whether nearest-neighbor search is enabled and whether an earlier or equal-time vector exists for another eligible subject. A first embedding can appear before it has another subject to compare.</td>
+</tr>
+<tr>
+<td><strong>Feature vectors</strong> lag</td>
+<td>Open the separate feature-view job. Its source consumes both signal topics and its own checkpoints control the visibility of its outputs. A vector can contain only one lane while an Oracle seed is still processing.</td>
+</tr>
+<tr>
+<td>Partition publication looks even while operators are backpressured</td>
+<td>Compare recipient distribution and Flink grouping keys. Many records involving one hub can concentrate detector or graph work after the stream repartitions. Job operator counters are cumulative across runs and can reset on job restart or recovery.</td>
+</tr>
+</tbody>
+</table>
+<p>For a custom run, the dashboard completes its bounded capture after closing markers arrive and output counts stay quiet for 15 seconds, or ends at the observation deadline if processing is still in flight. The default deadline is 180 seconds after publication and closing markers. Absence of a sample means no matching evidence was captured during that observation. Kafka and Oracle processing can continue after the dashboard stops watching. Use the guided scenario to check design expectations and controlled synthetic workloads to compare observed behavior. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoRunner.java">Capture loop</a> · <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoEvidence.java">Observation rules</a></p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch4"><div class="number">CHAPTER 04 / 07</div><h1>Flink algorithms</h1>
+<p>The Flink tab shows observations from <code>signals.online.v1</code>. Each observation identifies a subject, an algorithm, the relevant event time, numeric features, and sampled transaction evidence. Use the <a href="#ch2">dashboard guide</a> to find and open the observations, and the <a href="#ch3">processing guide</a> to trace a record from Kafka through the feature view and Oracle.</p>
+<h2 id="ch4-0">What goes into a detector</h2>
+<p>The transaction job loads five providers through Java's <code>ServiceLoader</code>. They attach to the same canonical stream and run as parallel branches. The runner can select provider names with <code>--detectors</code> or <code>FLINK_DETECTORS</code>. The demo starts all five. Ten algorithm IDs result from the five providers. The neighborhood algorithm has both one-hop and two-hop scopes. <a href="../signal-flink/src/main/resources/META-INF/services/io.bankstream.flink.SignalDetector">Provider registry</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/SignalPipeline.java">Job wiring</a></p>
+<table>
+<thead>
+<tr>
+<th>Provider</th>
+<th>Flink tab observation</th>
+<th>Value of <code>algorithm</code></th>
+<th>Subject</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>star-counters</code></td>
+<td>Transaction velocity</td>
+<td><code>VELOCITY</code></td>
+<td>Account or typed identifier</td>
+</tr>
+<tr>
+<td><code>star-counters</code></td>
+<td>Fan-in</td>
+<td><code>FAN_IN</code></td>
+<td>Receiving account</td>
+</tr>
+<tr>
+<td><code>star-counters</code></td>
+<td>Fan-out</td>
+<td><code>FAN_OUT</code></td>
+<td>Sending account</td>
+</tr>
+<tr>
+<td><code>star-counters</code></td>
+<td>Shared identifier</td>
+<td><code>SHARED_IDENTIFIER</code></td>
+<td>Device, card, IP, or merchant</td>
+</tr>
+<tr>
+<td><code>star-counters</code></td>
+<td>One-hop neighborhood sketch</td>
+<td><code>NEIGHBORHOOD_SKETCH</code></td>
+<td>Account or typed identifier</td>
+</tr>
+<tr>
+<td><code>transfer-motifs</code></td>
+<td>Two-hop neighborhood sketch</td>
+<td><code>NEIGHBORHOOD_SKETCH</code></td>
+<td>Starting account</td>
+</tr>
+<tr>
+<td><code>adjacency</code></td>
+<td>Bounded adjacency</td>
+<td><code>BOUNDED_ADJACENCY</code></td>
+<td>Sending account</td>
+</tr>
+<tr>
+<td><code>temporal-cep</code></td>
+<td>Decline followed by a posted transfer</td>
+<td><code>TEMPORAL_CEP</code></td>
+<td>Sending account</td>
+</tr>
+<tr>
+<td><code>transfer-motifs</code></td>
+<td>Rapid relay</td>
+<td><code>RAPID_RELAY</code></td>
+<td>Intermediate account</td>
+</tr>
+<tr>
+<td><code>transfer-motifs</code></td>
+<td>Three-transfer cycle</td>
+<td><code>CIRCULAR_TRANSFER_3</code></td>
+<td>Starting account of the ordered cycle</td>
+</tr>
+<tr>
+<td><code>bucketed-union-find</code></td>
+<td>Time-bucketed Union-Find</td>
+<td><code>TIME_BUCKETED_UNION_FIND</code></td>
+<td>Representative account of the fragment</td>
+</tr>
+</tbody>
+</table>
+<p>Flink keys lifecycle state by transaction ID. An equal or lower revision than the retained revision is ignored. Every newly accepted revision can appear in the canonical topic and can update the graph. The detector branches receive revisions strictly ahead of the current event-time watermark. The first watermark-eligible <code>POSTED</code> revision for a transaction ID supplies the transfer observation for most detectors. The sequence detector also accepts eligible <code>DECLINED</code> revisions. The default retention for lifecycle state is 48 hours of processing time, so first observation and revision comparison are relative to the retained history.</p>
+<p>A revision at or before the watermark can still be present in the canonical and graph topics. Look for <code>PAST_ONLINE_WATERMARK</code> on the rejection stream to understand why it did not contribute to online detection. The Flink source uses valid transaction event timestamps, two seconds of out-of-order allowance by default, and 15 seconds of idle-source timeout by default. Windowed results appear once the watermark reaches the required timer. Other results can be emitted as matching records arrive. Both are published through the job's checkpointed Kafka sink.</p>
+<p>A reversal can deactivate the corresponding edges in Oracle. Previously published Flink observations still describe the eligible transfer history seen by those detectors. The online providers emit positive observations with <code>active=true</code> and signal revision <code>1</code>. To establish current graph state after a reversal, follow the edge revisions or query Oracle. <a href="../signal-flink/src/main/java/io/bankstream/flink/CanonicalLifecycle.java">Lifecycle handling</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/FlinkOptions.java">Job options</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/SignalOutput.java">Signal construction</a></p>
+<h2 id="ch4-1">Velocity, fan-in, fan-out, and shared identifiers</h2>
+<p>The star-counter provider expands each eligible posted transfer into several observations. One records the sender under <code>OUTGOING</code> and one records the receiver under <code>INCOMING</code>. Optional device, card, IP, and merchant fields each add an <code>ASSOCIATED_ACCOUNT</code> observation. An association uses the typed identifier as the subject and the sending account as its counterparty. The key is the combination of subject, role, and three-letter currency code.</p>
+<p>The provider keeps aligned five-minute event-time panes for each key. The start of a pane is inclusive and its end is exclusive. At pane close, the state is removed, and emitted signals use the pane end as <code>eventTime</code>. The <code>scope</code> field is <code>&lt;role&gt;:&lt;currency&gt;</code> and the top-level <code>transactionId</code> is null for these aggregated signals. Examine <code>evidence</code> to see sampled transaction IDs. Compare figures within the same subject, role, currency, and time window. A single transfer can contribute to several keys, so adding counts across rows can count that transfer more than once.</p>
+<p>The configurable <code>--fan-threshold</code> or <code>FLINK_FAN_THRESHOLD</code> defaults to <strong>3</strong>. The first threshold below uses the number of transfers. The other thresholds use the number of distinct counterparties for the key.</p>
+<table>
+<thead>
+<tr>
+<th>Algorithm</th>
+<th>Trigger</th>
+<th>Features and interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VELOCITY</code></td>
+<td>At least the threshold number of observations in the pane. Repeat transfers with the same counterparty count.</td>
+<td><code>transaction_count_5m</code> counts observations. <code>amount_minor_5m_&lt;CCY&gt;</code> sums their amounts in that currency's minor unit. For PLN, <code>38100</code> is PLN 381.00. Frequent small payments can produce a high count with a modest total.</td>
+</tr>
+<tr>
+<td><code>FAN_IN</code></td>
+<td>A receiving account reaches the distinct-sender threshold.</td>
+<td><code>distinct_counterparties_5m</code> counts sending accounts in the <code>INCOMING</code> scope. It describes concentration into the receiving account. This is a default Oracle graph seed.</td>
+</tr>
+<tr>
+<td><code>FAN_OUT</code></td>
+<td>A sending account reaches the distinct-receiver threshold.</td>
+<td><code>distinct_counterparties_5m</code> counts receiving accounts in the <code>OUTGOING</code> scope. It describes dispersion from the sending account.</td>
+</tr>
+<tr>
+<td><code>SHARED_IDENTIFIER</code></td>
+<td>The same typed identifier reaches the distinct-sending-account threshold.</td>
+<td><code>distinct_counterparties_5m</code> counts linked sending accounts in the <code>ASSOCIATED_ACCOUNT</code> scope. Inspect the subject prefix to distinguish a shared device from a shared card, IP, or merchant. Common infrastructure can produce legitimate matches.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, the guided run sends three PLN transfers to <code>hub-a</code> from three payers that share a device. The incoming velocity shows three transfers totaling PLN 381.00. The same events support a fan-in count of three for the hub and a shared-identifier count of three for the device. Three later transfers from the hub to different recipients create a separate outgoing row, with its own scope and evidence.</p>
+<p>The provider keeps exact distinct IDs up to the greater of the fan threshold and <code>--adjacency-limit</code> or <code>FLINK_ADJACENCY_LIMIT</code>, which defaults to 128. It updates a sketch alongside the exact list. After an overflow, the distinct count uses the larger of the exact limit and the rounded sketch estimate. The pane retains at most eight evidence IDs, choosing lexicographically smallest IDs. <code>truncated=true</code> means the exact distinct list overflowed, the evidence was sampled because the pane had more than eight observations, or both. The velocity count and sum still accumulate every eligible observation in the pane. <code>distinct_panes_approximated</code> increments when a pane first overflows. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/StarCounterDetector.java">Star counter implementation</a> · <a href="../signal-demo/src/main/java/io/bankstream/demo/Scenario.java">Guided fixture</a></p>
+<h2 id="ch4-2">Neighborhood sketches</h2>
+<p>Both neighborhoods use a 128-register HyperLogLog-style sketch. They hash counterparty IDs, retain the maximum rank in each register, and apply a small-cardinality correction when enough registers are empty. The output is a rounded distinct estimate. The reported <code>relative_standard_error</code> is <code>1.04 / sqrt(128)</code>, about <strong>9.19%</strong>. It describes sketch precision. Missing edges or paths, time-window eligibility, and capacity limits can affect coverage independently.</p>
+<table>
+<thead>
+<tr>
+<th>Scope</th>
+<th>Implementation</th>
+<th>Features and evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>INCOMING:&lt;currency&gt;</code>, <code>OUTGOING:&lt;currency&gt;</code>, or <code>ASSOCIATED_ACCOUNT:&lt;currency&gt;</code></td>
+<td>The one-hop sketch is emitted by the star-counter branch when its same-role pane reaches the distinct-counterparty threshold. It uses the same subject, scope, pane end, and evidence sampling as the corresponding fan or shared-identifier signal.</td>
+<td><code>estimated_unique_neighbors_5m</code> counts distinct immediate neighbors in that pane and direction or association role. Use the fan signal's exact count when it is available and the pane did not overflow.</td>
+</tr>
+<tr>
+<td><code>TWO_HOP_RELAY:&lt;currency&gt;</code></td>
+<td>The transfer-motif branch groups qualifying paths by starting account and currency. It places each path in the five-minute pane containing the second leg's event time and adds that leg's destination to the sketch. The rounded estimate must reach the configured fan threshold.</td>
+<td><code>estimated_unique_relay_neighbors_5m</code> estimates distinct destinations among qualifying two-leg paths. Evidence is the two transfer IDs of the first observed path for that pane. <code>truncated</code> reflects any retained path already marked as truncated.</td>
+</tr>
+</tbody>
+</table>
+<p>The two-hop sketch uses the shared motif rules described below, including the one-hour maximum between legs and amount similarity of at least 0.65. The first leg can come from an earlier pane. Multiple paths to the same target contribute one distinct destination. In the guided run, a payer can reach several recipients through the hub. An online payload carries the common <code>NEIGHBORHOOD_SKETCH</code> algorithm ID in both cases. Read its <code>scope</code> and feature keys to tell the two observations apart. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/DistinctSketch.java">Sketch implementation</a> · <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/MotifDetector.java">Two-hop calculation</a></p>
+<h2 id="ch4-3">Bounded adjacency</h2>
+<p>For each sending account, the adjacency provider retains outgoing neighbors and their most recent event timestamps. It advances the account's reference time to the highest eligible event time seen for that sender. It prunes neighbors that are at least 24 hours old at that reference time and uses event-time timers for cleanup. If the neighbor count exceeds the configured adjacency limit, it evicts the oldest entry, using the neighbor key to break timestamp ties.</p>
+<p>An observation is emitted when a receiver is new to the retained 24-hour view or its previous entry has expired, provided the receiver still fits after pruning. The subject is the sender. The event that introduced the neighbor supplies the top-level <code>transactionId</code> and the evidence ID. The signal timestamp is the sender's reference time, which can be newer than that individual transaction.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>outgoing_degree_24h</code></td>
+<td>Number of distinct outgoing neighbors currently retained for the sender. A value at the cap is bounded evidence of activity.</td>
+</tr>
+<tr>
+<td><code>observed_new_counterparty</code></td>
+<td>Always <code>1</code> on emission. The receiver is newly observed in this retained view. Expired or evicted relationships can be observed again.</td>
+</tr>
+</tbody>
+</table>
+<p>The cap defaults to <strong>128</strong>. <code>truncated=true</code> indicates that a size-based eviction can still affect the sender's 24-hour view. Compare <code>degree_evictions</code> across load profiles to see when heavy fan-out begins to constrain coverage. Incoming edges are analyzed by fan-in and Oracle's eligible graph queries. Adjacency observations focus on the sender's outgoing history. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/AdjacencyDetector.java">Adjacency implementation</a></p>
+<h2 id="ch4-4">Decline followed by a posted transfer</h2>
+<p><code>TEMPORAL_CEP</code> is a keyed state machine. It groups eligible declines and first posted revisions by sender and buffers them until their event-time timers fire. It stores the most recent eligible decline. A subsequent eligible posting consumes that decline when its timestamp is strictly later and the gap is at most five minutes. Events sharing a timestamp are ordered by transaction ID within their batch. A decline at the same timestamp as a posting cannot serve as its earlier leg. If more than one eligible posting shares the matching timestamp, only the first matching one consumes the decline.</p>
+<p>The subject is the sending account. The payload's transaction ID is the posted transaction, and the evidence lists the decline followed by the posting. <code>decline_to_post_ms</code> is the elapsed time in milliseconds. In the guided fixture the example occurs at pane start plus 10 seconds and 15 seconds, producing a gap of <strong>5,000 ms</strong>. The condition groups by sender. The two events can have different transaction IDs, recipients, amounts, or currencies, so use the evidence to assess whether they relate to the same payment attempt.</p>
+<p>The pending timestamp buffer defaults to <strong>64</strong> events per sender through the common motif limit. An event dropped because the buffer is full increments <code>pending_limit_drops</code>. Subsequent matches can carry <code>truncated=true</code> until the dropped event's five-minute relevance period has passed. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/TemporalCepDetector.java">Sequence detector implementation</a></p>
+<h2 id="ch4-5">Rapid relay and three-transfer cycle</h2>
+<p>These features share an incremental temporal join. Each non-self first posted transfer is routed as an incoming leg at its receiver and an outgoing leg at its sender. The join groups on the middle account <code>B</code> and looks for <code>A → B → C</code>. The legs must have strictly increasing event times within one hour, the same currency, and distinct endpoints <code>A</code> and <code>C</code>. The amount similarity is the smaller amount divided by the larger amount. A zero amount gives a similarity of zero. The first two amounts must have similarity of at least <strong>0.65</strong>. Arrivals can match in either order if both legs are still eligible and retained.</p>
+<h3>Rapid relay</h3>
+<p><code>RAPID_RELAY</code> filters that qualifying two-leg path to a gap of at most <strong>10 minutes</strong>. The subject is the intermediary <code>B</code>. The top-level transaction ID and event time come from the second leg. Evidence contains both IDs in event-time order.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>duration_ms</code></td>
+<td>Elapsed time from the first transfer to the second.</td>
+</tr>
+<tr>
+<td><code>amount_similarity</code></td>
+<td>Amount ratio between zero and one. A value near one supports a similar-sized incoming and outgoing payment. Transaction timing and amounts provide pattern evidence.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, the fixture transfer from <code>payer-a1</code> to <code>hub-a</code> at pane start plus 20 seconds is PLN 126.00. The first transfer from the hub to <code>recipient-a1</code> occurs 28 seconds later for PLN 119.00. This pair qualifies with <code>duration_ms=28000</code> and similarity about 0.944. The Oracle worker can use a rapid-relay observation to explore the intermediary from the second transfer's event-time cutoff.</p>
+<h3>Three-transfer cycle</h3>
+<p><code>CIRCULAR_TRANSFER_3</code> joins qualifying two-leg paths with a third leg in the reverse endpoint direction. The join key includes the ordered endpoint pair and currency, so the third transfer must be <code>C → A</code> in the same currency. Its event time must be strictly later than the second leg and at most <strong>one hour</strong> after the first. Its amount must have similarity of at least <strong>0.65</strong> to the first transfer. The earlier two-leg match has already checked the first and second amounts.</p>
+<p>The subject is <code>A</code>. The third transfer supplies the transaction ID and event time. The three IDs in <code>evidence</code> give the transfer order. <code>duration_ms</code> spans the first and third events and <code>closing_amount_similarity</code> compares the first and third amounts. The guided ring example uses PLN 100.00, PLN 98.00, and PLN 97.00 over six seconds, yielding <code>duration_ms=6000</code> and closing similarity <code>0.97</code>.</p>
+<h3>Buffer limits and interpretation</h3>
+<p>The path join holds incoming and outgoing legs separately per middle account. The cycle stage holds candidate paths and closing legs separately per ordered endpoint pair and currency. The common <code>--motif-limit</code> or <code>FLINK_MOTIF_LIMIT</code> defaults to <strong>64</strong> entries per buffer. It expires entries outside the one-hour horizon using event-time cleanup and drops the oldest candidate under pressure, breaking timestamp ties by ID. The signal can carry <code>truncated=true</code> when a relevant buffer had an eviction. <code>paths_emitted</code> counts intermediate candidates. <code>incoming_legs_evictions</code>, <code>outgoing_legs_evictions</code>, <code>paths_evictions</code>, and <code>closing_legs_evictions</code> indicate where coverage was limited. Multiple qualifying paths can share a transfer and produce multiple signals. Inspect the ordered evidence IDs before counting distinct incidents downstream.</p>
+<p>Both motif types describe continuity of observed transfer patterns. Until reconciled with an account ledger or transaction lineage, the amounts are matching evidence and may involve unrelated funds or legitimate routing. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/MotifDetector.java">Motif implementation</a> · <a href="../signal-flink/src/test/java/io/bankstream/flink/MotifDataStreamIT.java">Out-of-arrival-order cycle test</a></p>
+<h2 id="ch4-6">Time-bucketed Union-Find</h2>
+<p>The provider treats each eligible non-self transfer as an undirected connection for connectivity purposes. It adds it to both an aligned one-hour epoch and an aligned one-day epoch. Each forest has its own Flink state keyed by epoch duration, epoch end, and shard. The shard is the receiving account's Java hash modulo the configured shard count. These shards are internal to the detector and independent of the topic's Kafka partitions. The standalone job defaults to <strong>16</strong> detector shards and Docker's guided job uses <strong>1</strong>.</p>
+<p>The union-find structure follows parent pointers with path shortening and joins the smaller fragment to the larger fragment. The lexicographically smaller representative wins equal-size ties. It emits when a new union first brings a fragment to at least <strong>3</strong> accounts or the merged size crosses a new power-of-two boundary compared with the larger pre-merge fragment. For gradual growth this yields sizes such as 3, 4, 8, and 16. The threshold is based on growth and a merge can land above a boundary. The signal's subject is the chosen representative account at that moment. The triggering transfer supplies its evidence.</p>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Interpretation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fragment_size</code></td>
+<td>Number of accounts joined in this detector shard and epoch as of this merge.</td>
+</tr>
+<tr>
+<td><code>epoch_end_ms</code></td>
+<td>Exclusive epoch end in epoch milliseconds.</td>
+</tr>
+<tr>
+<td><code>epoch_duration_ms</code></td>
+<td>3,600,000 for the one-hour forest or 86,400,000 for the one-day forest.</td>
+</tr>
+<tr>
+<td><code>shard_count</code></td>
+<td>Configured number of detector shards. The individual shard also appears in <code>scope</code> as <code>TRANSFER:&lt;duration ms&gt;:SHARD:&lt;shard&gt;</code>.</td>
+</tr>
+</tbody>
+</table>
+<p><code>--dsu-vertex-limit</code> or <code>FLINK_DSU_VERTEX_LIMIT</code> defaults to <strong>4,096</strong> distinct vertices per forest key. A transfer that would add vertices beyond that cap is skipped and increments <code>vertex_limit_drops</code>. <code>truncated</code> is set when an epoch reached its cap or when multiple shards are used. Compare one-hour and one-day rows within their own scopes. A typical transfer can affect both forests, and accounts may recur across shard-local fragments. A connected fragment can contain many directed payment paths, and its membership expresses observed connectivity. <a href="../signal-flink/src/main/java/io/bankstream/flink/detector/BucketedUnionFindDetector.java">Union-find implementation</a> · <a href="../signal-demo/docker/submit-flink.sh">Demo submit settings</a></p>
+<h2 id="ch4-7">What downstream consumes</h2>
+<ol type="1">
+<li><strong>Signal topic and database projection.</strong> Online providers emit each observation on <code>signals.online.v1</code> with a deterministic signal ID used as its Kafka key. The ID derives from the algorithm, subject, and the observation's evidence identity or time scope. The service persists each ID and revision. Query by subject to see the latest active signal per algorithm and scope, and use the exact signal ID to retrieve its current record. <a href="../signal-flink/src/main/java/io/bankstream/flink/SignalOutput.java">Signal construction</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Oracle signal projection</a></li>
+<li><strong>Oracle graph analysis.</strong> <code>FAN_IN</code> and <code>RAPID_RELAY</code> are the default seed algorithms. The worker processes an eligible persisted seed after its settling delay and queries the independently projected graph at the seed's event-time cutoff. Fan-in supplies a receiving account with a pane-end cutoff. Rapid relay supplies an intermediary with a second-leg cutoff. The other online observations are available as evidence and features and do not initiate warm analysis with the default seed list. A seed can produce several downstream graph observations, depending on its reachable sample. See the <a href="#ch5">Oracle detector reference</a>. <a href="../signal-service/src/main/resources/application.properties">Graph worker defaults</a></li>
+<li><strong>Assembled features.</strong> The feature-view job consumes both online and Oracle signals. It keeps a recent winner per subject and algorithm-plus-scope family and emits <code>signals.features.v1</code>. A five-minute <code>INCOMING:PLN</code> sketch and a <code>TWO_HOP_RELAY:PLN</code> sketch can coexist in one vector. Multiple rapid-relay observations with the same subject and null scope compete for the same family. A higher revision of the same signal replaces that signal. For different active IDs in a family, the view uses event time and then the lexicographically greater signal ID on a tie. A vector is a compact feature view and the signal topic or Oracle records provide the individual observations. See the <a href="#ch3">processing guide</a> for retention, limits, and the details of graph revisions. <a href="../signal-flink/src/main/java/io/bankstream/flink/view/FeatureView.java">Feature view implementation</a></li>
+</ol>
+<p>When joining observations for an investigation, use the subject, scope, timestamp, and underlying evidence IDs. The following comparisons stay within the meaning of each output.</p>
+<table>
+<thead>
+<tr>
+<th>Online observation</th>
+<th>Evidence a downstream evaluator can combine</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>VELOCITY</code></td>
+<td>Compare counts and amounts in the same currency and direction. Use the corresponding fan signal to see whether high volume also involved diverse counterparties.</td>
+</tr>
+<tr>
+<td><code>FAN_IN</code></td>
+<td>Join the receiving account's pane with its Oracle seed summary and then inspect target findings for reachable entities. Keep the seed cutoff when comparing the graph result to the original collection pane.</td>
+</tr>
+<tr>
+<td><code>FAN_OUT</code></td>
+<td>Compare outbound recipient diversity with inbound sender diversity and the hub's actual relay evidence. Similar aggregate counts by themselves supply only pane-level timing.</td>
+</tr>
+<tr>
+<td><code>SHARED_IDENTIFIER</code></td>
+<td>Compare the association's typed subject with projected <code>SHARED_*</code> edges or related accounts. The Oracle graph edges come from posted transaction fields, so a valid association edge can exist before a shared-identifier threshold is met.</td>
+</tr>
+<tr>
+<td><code>NEIGHBORHOOD_SKETCH</code></td>
+<td>Keep each direction and hop scope separate. Combine an estimated two-hop destination count with qualifying path samples when following a hub across recipients.</td>
+</tr>
+<tr>
+<td><code>BOUNDED_ADJACENCY</code></td>
+<td>Use the sampled transaction ID to inspect a newly retained neighbor, then compare the latest edge revision if a correction or reversal is relevant.</td>
+</tr>
+<tr>
+<td><code>TEMPORAL_CEP</code></td>
+<td>Follow the ordered decline and posting IDs. Use qualification details from both transaction records to assess the sequence at the sender level.</td>
+</tr>
+<tr>
+<td><code>RAPID_RELAY</code></td>
+<td>Use the focal intermediary and ordered legs alongside the Oracle seed cutoff. Keep shared transaction IDs when comparing multiple relay matches.</td>
+</tr>
+<tr>
+<td><code>CIRCULAR_TRANSFER_3</code></td>
+<td>Follow all three evidence IDs in order to locate the closing payment. Use the full path evidence to distinguish multiple candidate cycles involving the same accounts.</td>
+</tr>
+<tr>
+<td><code>TIME_BUCKETED_UNION_FIND</code></td>
+<td>Use the reported shard, epoch duration, and end when comparing fragment changes. A downstream view keyed by the representative can change its subject when fragments merge.</td>
+</tr>
+</tbody>
+</table>
+<p>The guided fixture exercises all ten online algorithm IDs and the scoped two-hop sketch. For an uploaded or generated stream, a missed threshold, a late transfer, a different currency or role, an unclosed pane, and bounded state can all explain a missing result. Inspect the source records, watermark markers, and recorded evictions before interpreting the detector counts. <a href="../signal-demo/src/test/java/io/bankstream/flink/DemoFixtureIT.java">Guided fixture integration test</a></p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch5"><div class="number">CHAPTER 05 / 07</div><h1>Graph algorithms</h1>
+<p>The Oracle graph lane enriches an online observation with evidence from nearby projected transactions. Open <strong>Oracle graph</strong> to inspect the resulting scores, path evidence, community size, and structural similarity. Use <strong>Pipeline</strong> to check whether the Oracle API could retrieve a neighborhood and a Kafka graph signal. A graph output represents one subject in one recent, bounded sample around a seed. Its score measures a property of that sample. The demo publishes evidence for downstream evaluation.</p>
+<ul>
+<li><a href="#ch2">Dashboard controls and observation windows</a></li>
+<li><a href="#ch3">Processing stages, signal envelope, and downstream feature view</a></li>
+<li><a href="#ch4">Flink detector reference</a></li>
+</ul>
+<h2 id="ch5-0">What starts graph analysis</h2>
+<p>The demo enables the Spring Boot graph worker and uses <code>FAN_IN</code> and <code>RAPID_RELAY</code> as its default seeds. A <strong>seed</strong> is a persisted signal revision whose <code>subjectId</code> becomes the starting vertex. For fan-in this is the collecting account. For rapid relay this is the middle account. The worker starts its weighted computations from the seed vertex and uses the seed’s evidence for provenance. A larger <code>distinct_counterparties_5m</code> or a shorter relay supplies useful context for an evaluator. Neither metric scales the initial taint or PageRank mass. Each built-in uses the same bounded sample for a seed revision. <a href="../signal-service/src/main/java/io/bankstream/service/GraphWorker.java">Graph worker</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Graph analysis implementation</a></p>
+<p>The seed, edge, and graph-output projections run independently. A seed is eligible once its latest revision has been in Oracle for the settle delay and that revision is newer than its last completed work revision. Seeds are ordered by pending update time and then signal ID within each configured algorithm. The delay gives the edge projection time to catch up. The read-only sampling transaction uses a consistent database view of the edges available when analysis runs. Its inclusive business-time bounds are <code>max(0, seed.eventTime − lookback)</code> through <code>seed.eventTime</code>. Oracle stores the latest edge revision by edge ID, so a historical cutoff queries the latest corrected graph within that time slice. An edge correction can affect a future sample. Automatic rescheduling by changed edge is outside the current worker. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Oracle seed selection and sampling</a></p>
+<table>
+<thead>
+<tr>
+<th>Demo setting</th>
+<th>Default</th>
+<th>Effect</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GRAPH_SEED_ALGORITHMS</code></td>
+<td><code>FAN_IN,RAPID_RELAY</code></td>
+<td>Selects which persisted signal algorithms become seeds. Under these defaults, the graph outputs do not become new seeds.</td>
+</tr>
+<tr>
+<td>Settle delay and polling</td>
+<td>5 seconds and 1 second in Compose</td>
+<td>The delay gates each seed revision by its Oracle update time. The poll delay is measured after the preceding worker cycle finishes. The base service defaults outside Compose are 10 seconds and 2 seconds.</td>
+</tr>
+<tr>
+<td><code>GRAPH_LOOKBACK</code></td>
+<td>24 hours</td>
+<td>Sets the edge time window and the decay half-life used by weighted computations.</td>
+</tr>
+<tr>
+<td><code>GRAPH_MAX_HOPS</code></td>
+<td>2</td>
+<td>Caps graph expansion from the seed and bounds taint propagation.</td>
+</tr>
+<tr>
+<td><code>GRAPH_MAX_VERTICES</code></td>
+<td>128</td>
+<td>Caps unique visited subjects, including the seed.</td>
+</tr>
+<tr>
+<td><code>GRAPH_MAX_NEIGHBORS</code></td>
+<td>32</td>
+<td>Caps retained edge observations per expanded subject. Repeated observations of one neighbor can compete for this budget.</td>
+</tr>
+<tr>
+<td><code>GRAPH_ROUNDS</code></td>
+<td>10</td>
+<td>Caps personalized PageRank and temporal label rounds. The embedding uses its own fixed two mixing rounds.</td>
+</tr>
+<tr>
+<td><code>GRAPH_BATCH_SIZE</code></td>
+<td>8</td>
+<td>Budget for seed selection per worker cycle. Integer division across two configured algorithms gives up to four seeds for each.</td>
+</tr>
+<tr>
+<td><code>GRAPH_OUTPUT_BATCH_SIZE</code></td>
+<td>512</td>
+<td>Maximum outbox rows taken per publication batch. The worker drains a full pending batch before considering new seeds on that cycle.</td>
+</tr>
+<tr>
+<td><code>DEMO_ENABLE_ANN</code></td>
+<td><code>true</code></td>
+<td>Enables storing and querying Oracle vectors in the worker and exposes the nearest-neighbor check in the demo.</td>
+</tr>
+<tr>
+<td><code>DEMO_ENABLE_HNSW_INDEX</code></td>
+<td><code>false</code></td>
+<td>Controls installation of the optional HNSW index, independently of whether the worker runs the vector query.</td>
+</tr>
+</tbody>
+</table>
+<p><a href="../signal-service/src/main/resources/application.properties">Spring configuration</a> · <a href="../signal-demo/compose.yaml">Demo Compose settings</a> · <a href="../signal-demo/README.md#enable-an-hnsw-index">HNSW setup</a></p>
+<h2 id="ch5-1">How to read the sample</h2>
+<p>Oracle’s <code>GRAPH_TABLE</code> query starts at the current frontier. It follows active transfers in their outgoing direction and can traverse active shared identifiers in either direction. A payer who sent money <strong>into</strong> a seed account will appear in the seed signal’s incoming transaction evidence. To appear in the outward graph sample, that payer needs a traversable outward route from the seed. For example, a device can connect accounts at two hops through <code>account → device → account</code>. A forward transfer from a recipient can also give the seed a two-hop account path. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Neighborhood SQL</a></p>
+<p>The sample uses breadth-first search. Each expanded origin contributes observations ordered by newest event time and then edge ID. Oracle fetches one extra observation per origin so the traversal can detect that the neighbor cap was exceeded. Each newly admitted vertex gets a distance and a predecessor edge on its first visit. Later observations can contribute additional weighted arcs for ranking and propagation. Vertices reached at the last allowed hop are included as subjects, with empty sampled outgoing lists because their next frontier was never queried. The graph identity uses typed identifiers such as <code>ACCOUNT:…</code> and <code>DEVICE:…</code>. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/GraphSample.java">Graph sample traversal</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/GraphBounds.java">Graph bounds</a></p>
+<p>The worker sets the graph’s truncation flag when it drops observations above the per-origin cap or rejects new vertices at the vertex budget. Output signals also inherit the upstream seed’s <code>truncated</code> flag. The time and hop boundaries apply even when <code>truncated</code> is false. The built-in target lists have a separate eight-row limit per target algorithm and seed. A target outside those eight can be absent while the flag remains false. The display also keeps a sample, so a row in the modal represents evidence for that algorithm in the run. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Graph coverage and output limits</a> · <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoEvidence.java">Dashboard evidence collection</a></p>
+<h3>Edge weights</h3>
+<p>The built-ins that use weights derive them from relationship confidence and edge age. Let <code>age = seed.eventTime − edge.eventTime</code>. Each retained observation receives <code>confidence × e^(−ln(2) × age / lookback)</code>. An observation at the cutoff gets its full confidence weight. An observation at the start of the one-lookback window gets half. Amount and currency are present in transaction evidence and play no part in this weighting formula. Landmark hop distance uses the sampled topology directly. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Weighting implementation</a></p>
+<table>
+<thead>
+<tr>
+<th>Relationship</th>
+<th style="text-align: right;">Base confidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TRANSFER</code></td>
+<td style="text-align: right;">0.95</td>
+</tr>
+<tr>
+<td><code>SHARED_CARD</code></td>
+<td style="text-align: right;">0.85</td>
+</tr>
+<tr>
+<td><code>SHARED_DEVICE</code></td>
+<td style="text-align: right;">0.60</td>
+</tr>
+<tr>
+<td><code>SHARED_IP</code> and <code>SHARED_MERCHANT</code></td>
+<td style="text-align: right;">0.15</td>
+</tr>
+<tr>
+<td>Other observed relationship types</td>
+<td style="text-align: right;">0.25</td>
+</tr>
+</tbody>
+</table>
+<p>These are configured-in-code heuristic weights. A repeated transaction observation can contribute another arc within the sample cap. Use a comparison within one seed, scope, window, and sample when explaining relative scores.</p>
+<h2 id="ch5-2">Read each Oracle observation</h2>
+<p>The five summary algorithms report on the <strong>seed</strong>. Target algorithms put the reached subject in <code>subjectId</code>. They inherit the seed’s cutoff, revision, scope, and nullable <code>transactionId</code>. The seed cutoff is the observation’s <code>eventTime</code>. It can be a pane boundary for fan-in even when the contributing events occurred earlier. Evidence combines the relevant graph path or retrieved neighbor with the upstream seed’s evidence, deduplicated and limited to 24 entries. Use cutoff, scope, and supporting evidence together when relating a result to its Flink seed. Use the graph topic for individual signal records and the Oracle tab for the captured examples. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Signal construction</a> · <a href="../signal-contracts/src/main/java/io/bankstream/contracts/Signal.java">Signal contract</a></p>
+<h3>Taint propagation and Taint target</h3>
+<p>The seed starts with unit score. For each hop, the worker takes <code>previous path score × edge weight × 0.5</code> and retains the strongest surviving path to each target at that hop. It also retains the best score per target across all evaluated hops. Paths whose score falls below <code>0.01</code> are pruned. A return arc to the seed is skipped so it cannot reinforce the starting score. Iteration stops at the hop cap or an empty frontier. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Taint propagation implementation</a></p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Fields</th>
+<th>Interpretation and downstream use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Taint propagation (<code>GRAPH_TAINT</code>)</td>
+<td><code>maxPropagatedScore</code>, <code>reachableSubjects</code></td>
+<td>Shows the peak surviving path score and the number of unique targets with a surviving score. The graph evidence traces the peak-score path. Use this summary for a seed-level view of propagation strength.</td>
+</tr>
+<tr>
+<td>Taint target (<code>GRAPH_TAINT_TARGET</code>)</td>
+<td><code>propagatedScore</code></td>
+<td>Shows the strongest surviving path score for this target. The output supplies up to eight targets, sorted by decreasing score and then subject ID. Use the evidence sequence to explain how the target is related to the seed.</td>
+</tr>
+</tbody>
+</table>
+<p>For two fresh transfers in succession, the first-hop score is <code>1 × 0.95 × 0.5 = 0.475</code>. The two-hop score is approximately <code>0.226</code> before any age decay. A smaller score can reflect extra hops, older observations, or weaker relationship types. Treat the result as a propagation heuristic. <a href="../signal-oracle/src/test/java/io/bankstream/oracle/OracleGraphAnalyticsTest.java">Example verified in the graph test</a></p>
+<h3>Landmark distance and Landmark target</h3>
+<p>The seed acts as the landmark. The first-visit distances from breadth-first search count the minimum number of hops along permitted paths in the retained sample. A path can include transfer and shared-identifier links. Distance is a count of links. The predecessor edges are the explanation of one shortest observed path. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Landmark implementation</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/GraphSample.java">Path reconstruction</a></p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Fields</th>
+<th>Interpretation and downstream use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Landmark distance (<code>GRAPH_LANDMARK_DISTANCE</code>)</td>
+<td><code>landmarkReach</code>, <code>oneHopSubjects</code>, <code>maxObservedDistance</code></td>
+<td>Counts reached subjects other than the seed, direct subjects, and the number of hops to the farthest reached subject. Evidence shows the stored path to one farthest subject. Use this for a seed-level view of the reachable area.</td>
+</tr>
+<tr>
+<td>Landmark target (<code>GRAPH_LANDMARK_TARGET</code>)</td>
+<td><code>distanceFromSeed</code></td>
+<td>Reports the distance in hops from the seed to this subject. Up to eight nearest targets are emitted, with subject ID breaking distance ties. Use the distance and path when prioritizing which relationships to inspect.</td>
+</tr>
+</tbody>
+</table>
+<p>For example, the path from a hub through one recipient to a terminal account has distance two. Another seed may reach the same account through fewer hops. Interpret the difference in the context of each seed and its sampled coverage.</p>
+<h3>Personalized PageRank and PageRank target</h3>
+<p>The algorithm starts with all mass on the seed. Each round puts <code>0.15</code> restart mass directly on the seed and spreads <code>0.85</code> of each vertex’s previous mass. For a vertex with sampled outgoing arcs, the spread is proportional to the arcs’ weights divided by that vertex’s total outgoing weight. A vertex with an empty sampled outgoing list returns its share to the seed. This also applies to vertices reached at the hop boundary. The algorithm stops after the round budget or when the sum of absolute changes in scores is at most <code>0.0001</code>. The iteration residual gives a convergence check separately from the graph’s coverage flag. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">PageRank implementation</a></p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Fields</th>
+<th>Interpretation and downstream use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Personalized PageRank (<code>GRAPH_PERSONALIZED_PAGERANK</code>)</td>
+<td><code>seedRank</code>, <code>maxNeighborRank</code>, <code>l1Residual</code>, <code>iterations</code></td>
+<td>Summarizes the seed’s mass, highest mass among non-seed subjects, and convergence information. “Neighbor” in the field name means a non-seed subject anywhere in the sample. Evidence shows a shortest sampled path to the top subject.</td>
+</tr>
+<tr>
+<td>PageRank target (<code>GRAPH_PAGERANK_TARGET</code>)</td>
+<td><code>personalizedRank</code>, <code>l1Residual</code></td>
+<td>Gives a target’s rank and the residual for that seed calculation. Up to eight non-seed targets are emitted in descending rank order, with subject ID breaking ties. Use this for relative prominence under a shared seed and scope.</td>
+</tr>
+</tbody>
+</table>
+<p>A vertex can rank highly through repeated or converging paths. A single outgoing observation can carry all of a vertex’s outbound share because weights normalize within that vertex. Compare ranks within the same sample and examine the residual when the worker exhausts the iteration budget. A rank of <code>0.2</code> means about 20 percent of the modeled mass in that sample. Use taint and landmark distance to answer complementary questions about strongest paths and topological proximity.</p>
+<h3>Temporal community label</h3>
+<p><code>GRAPH_TEMPORAL_LABEL</code> starts with each sampled vertex labeled with its own ID. In each round, a vertex collects weighted votes for its outgoing neighbors’ current labels. The vote needed to displace its current label includes the current label’s votes plus a retention margin of 10 percent of total outgoing weight. The best competing label must beat that threshold strictly. Equal-weight best votes favor the lexicographically greater label. Updates happen in subject-ID order and later vertices can use changes made earlier in the round. The worker stops at a round with zero changes or at the round budget. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Temporal labels implementation</a></p>
+<p>The seed-level output contains <code>localCommunitySize</code>, the number of sampled vertices that finish with the same label as the seed, including the seed. <code>changesLastRound</code> and <code>iterations</code> describe stability. A positive final change count indicates that assignments were still moving when the budget ended. Evidence is the sampled predecessor path to the subject represented by the seed’s final label, where such a path exists. The signal exports the size and stability fields. Use them as local grouping features tied to the seed, cutoff, and retained graph. A size of one is an ordinary singleton result.</p>
+<h3>Structural embedding and Oracle nearest-neighbor distance</h3>
+<p>Each sampled vertex gets an initial signed 32-dimensional vector. The implementation hashes its entity type, a coarse bucket of outgoing observation count, and each outgoing relationship and target-type pair into the vector. Relation contributions use the time-decayed arc weights. Each of two mixing passes starts again from the vertex’s initial vector and adds half of its neighbors’ previous vectors, normalized by outgoing weights. The seed’s final vector summarizes its local structure. Signed hashing and fixed dimensionality compress many observations into the same representation. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Structural embedding implementation</a></p>
+<p><code>GRAPH_EMBEDDING</code> publishes <code>embeddingDimensions</code>, which is 32, and <code>localStructureNorm</code>, the Euclidean magnitude of the constructed seed vector. The norm reflects the combined contributions inside the vector and is useful for describing embedding magnitude. When vector lookup is enabled and the norm is positive, Oracle stores the seed’s 32-element <code>FLOAT32</code> embedding under its subject ID. A stored subject vector is replaced only by a strictly newer cutoff. The query compares the freshly computed seed vector against other stored subjects whose cutoff is at or before this seed’s cutoff. This corpus consists of previously evaluated graph seeds, including eligible subjects from earlier runs if the Oracle volume was retained. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Oracle vector storage and comparison</a> · <a href="../signal-oracle/src/main/resources/oracle/schema.sql">Embedding table</a></p>
+<p>If Oracle returns a candidate, the <strong>same</strong> <code>GRAPH_EMBEDDING</code> record also has <code>nearestOtherSubjectCosineDistance</code> and includes the candidate subject ID in the evidence. The dashboard exposes that field as <strong>Oracle nearest-neighbor distance</strong>, with check ID <code>ORACLE_ANN</code>. A smaller cosine distance means the two vectors point in more similar directions. Distance near zero shows high similarity for this representation. Use it to compare subjects’ retained graph structures. A missing distance can occur when the lookup is disabled, the vector norm is zero, or the database has no eligible other subject yet. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoEvidence.java">Dashboard distance-check mapping</a> · <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/vecse/vector_distance.html">Oracle cosine distance</a></p>
+<p>Oracle’s SQL requests one result using cosine distance and approximate search with target accuracy 90. The default demo setup skips index installation. Without a usable vector index, Oracle returns the exact nearest eligible result. If you enable the optional HNSW index, the optimizer can choose approximate index search when the query and index qualify. The dashboard field confirms a returned distance. Search execution mode is determined by the Oracle plan. <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html">Oracle row limiting and approximate vector search</a> · <a href="../signal-oracle/src/main/resources/oracle/vector-index.sql">Optional HNSW index definition</a></p>
+<h2 id="ch5-3">How Oracle outputs affect downstream processing</h2>
+<ol type="1">
+<li><strong>One seed can create many observations.</strong> An active seed with more than one vertex in its sample can yield five built-in summaries and up to eight findings for each of the three target algorithms. A seed with no retained neighbor can finish with zero built-in graph signals. A service-loaded warm detector can add findings of its own using the same sample, subject to the extension’s target budget. The dashboard’s built-in checks follow the fixed catalog above. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleGraphAnalytics.java">Built-in and extension execution</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/WarmGraphDetector.java">Warm detector interface</a></li>
+<li><strong>Results are staged durably.</strong> The worker builds a stable graph signal ID from the algorithm and the SHA-256 hash of the seed signal ID and output subject, separated by a NUL character. A row lock checks that the seed revision still matches. Oracle writes the new results to the outbox and advances the seed’s work revision in one transaction. If a newer seed revision removes a previously emitted result from the result set, the outbox stages an <code>active=false</code> retraction with the same signal ID, the new revision, and an empty feature map. An inactive seed supplies an empty result set and can therefore retract its previous results. <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Outbox and retraction SQL</a></li>
+<li><strong>Kafka delivery is asynchronous.</strong> The worker publishes outbox rows by sequence number to <code>signals.graph.v1</code>, keyed by signal ID, then marks each row after its Kafka acknowledgement. A publish-and-retry can repeat an identity and revision. The Oracle projection records signal revisions and tracks the latest revision per signal ID. The dashboard’s graph-topic count can advance before the separate <strong>Oracle signal lookup</strong> confirms the persisted record. <a href="../signal-service/src/main/java/io/bankstream/service/GraphWorker.java">Outbox relay</a> · <a href="../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java">Kafka projection</a></li>
+<li><strong>The feature view combines streams by subject.</strong> It consumes online and graph results and keeps the latest eligible observation per algorithm and scope. Seed summaries enrich the seed account. Target rows enrich the target subject, which may be an account or a typed identifier. Results from different seeds can share one target’s algorithm and scope, and the feature view selects a representative using its event-time and signal-ID ordering. Keep the individual graph records when you need the full set of seed contributions. A newer revision of the same family winner can retract it and remove it from the emitted vector. The Oracle features API independently selects a latest active signal per algorithm and scope, so a different active signal ID can still be available through that API. <a href="../signal-flink/src/main/java/io/bankstream/flink/view/FeatureView.java">Feature view state and ordering</a> · <a href="../signal-oracle/src/main/java/io/bankstream/oracle/OracleSignalStore.java">Oracle feature query</a> · <a href="#ch3">Pipeline and downstream contracts</a></li>
+</ol>
+<h2 id="ch5-4">Interpret a guided run</h2>
+<ol type="1">
+<li>Open a <strong>Fan-in</strong> observation in <strong>Flink</strong> and note its collecting account, scope, cutoff, and input evidence. The fixture creates two analogous collection and forwarding hubs. In each hub pattern, three payers send to the hub, the hub forwards to three recipients, and one recipient forwards again. This supplies a default seed and outward edges for neighborhood analysis. <a href="../signal-demo/src/main/java/io/bankstream/demo/Scenario.java">Guided fixture</a></li>
+<li>In <strong>Oracle graph</strong>, compare <strong>Landmark target</strong> and <strong>Taint target</strong> for subjects where the seed and target match. A two-hop settlement example can appear in both. The landmark value measures the number of edges. Taint also incorporates relationship weights, recency, and the per-hop damping factor.</li>
+<li>Open <strong>PageRank target</strong>, inspect the scope and residual, and compare the rank against other targets for that seed. Then open <strong>Temporal community label</strong> for the seed to see how many sampled subjects shared a final label and whether the last round stabilized.</li>
+<li>Inspect <strong>Structural embedding</strong> and <strong>Oracle nearest-neighbor distance</strong>. With both hubs evaluated in a clean run, one hub can provide an eligible comparison vector for the other. The nearest result in a retained volume can come from an older run.</li>
+<li>In <strong>Pipeline</strong>, open <strong>Oracle property graph query</strong> for a bounded, single-origin neighborhood check. The dashboard queries <code>hub-a</code> on a guided run, or the first posted sender on a custom run, and requests up to 20 rows over a run-related time window. That sample uses the neighborhood API’s own origin and cutoff. Inspect a graph signal’s <code>subjectId</code> and <code>eventTime</code> when comparing it to the API row sample. Use <strong>Oracle signal lookup</strong> to confirm that the graph signal independently returned from Oracle has the matching ID and at least the Kafka revision. <a href="../signal-demo/src/main/java/io/bankstream/demo/DemoRunner.java">Dashboard Oracle probes</a> · <a href="../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java">Oracle API endpoints</a></li>
+</ol>
+<p>When graph observations are sparse, check for a qualifying Flink seed first. Next inspect whether edge projections have caught up and whether the seed has outgoing or shared-identifier paths within the seed cutoff. Allow for the settle delay, queued work, and Kafka acknowledgement. For a distance-only gap, check whether lookup is enabled and a second eligible subject has been assessed. The sample, result cap, and observation deadline all affect what appears in a run. <a href="#ch2">Dashboard troubleshooting</a> · <a href="../signal-demo/README.md">Deployment and vector settings</a></p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch6"><div class="number">CHAPTER 06 / 07</div><h1>Customer profiles</h1>
+<p>A payment can involve three different people. A company can own the funding account, an employee can hold the card and a supplier can own the destination account. The same person may also occupy two roles. The database preserves these distinctions. No rule infers legal ownership from a shared token or a transfer.</p>
+<p><a href="../signal-oracle/src/main/resources/oracle/customer-profile.sql">Install the schema</a> · <a href="../signal-oracle/src/test/resources/oracle/customer-profile-test.sql">Run the assertions</a> · <a href="#ch1">Interpret detector output</a> · <a href="#ch7">Production design</a></p>
+<h2 id="ch6-0">Two questions, two clocks</h2>
+<table>
+<thead>
+<tr>
+<th>Question</th>
+<th>Read</th>
+<th>Time and unit of observation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Who was linked to the account or card when this payment took place?</td>
+<td><code>bs_tx_customer_v</code></td>
+<td>Latest corrected transaction's <code>event_time_ms</code>. One row per transaction leg and matching customer. Unresolved legs have a null customer.</td>
+</tr>
+<tr>
+<td>Which instruments are linked now?</td>
+<td><code>bs_current_link_v</code></td>
+<td>One row per active customer and instrument relationship, evaluated against the database UTC clock in <code>bs_profile_clock_v</code>.</td>
+</tr>
+<tr>
+<td>What is the current picture for one client?</td>
+<td><code>bs_customer_profile_v</code></td>
+<td>One row per registered customer, including a customer with no instruments or observations.</td>
+</tr>
+<tr>
+<td>Why does a feature appear?</td>
+<td><code>bs_customer_feature_v</code></td>
+<td>Latest qualifying active occurrence per current customer, instrument, algorithm and scope, with exact signal revision and JSON evidence.</td>
+</tr>
+</tbody>
+</table>
+<p>The transaction feed already has <code>senderId</code>, <code>receiverId</code>, optional <code>cardId</code> and <code>eventTime</code>. Keep <code>TransactionEvent</code> v1. The authoritative customer registry supplies separate effective-dated records. This also handles a late correction to a relationship without changing a payment or publishing personal details to every Kafka consumer. Scope tokens by originating institution and system <strong>before</strong> ingestion. Both producers must use precisely the same tokens, including case. Never put a PAN or customer name in a token.</p>
+<h2 id="ch6-1">Installation and verification</h2>
+<p>Run the following in a fresh application schema using SQL*Plus from the project root. For an existing installation skip the base schema. The owner needs the <a href="../signal-oracle/README.md">base grants</a>, tablespace quota, <code>CREATE VIEW</code> and <code>CREATE TRIGGER</code>. In the demo the initializer performs both installation steps. The new script uses existence checks for tables and indexes and replaces views and the guard trigger. It does not migrate incompatible pre-existing table definitions.</p>
+<pre class="sql"><code>WHENEVER SQLERROR EXIT FAILURE ROLLBACK
+@signal-oracle/src/main/resources/oracle/schema.sql
+@signal-oracle/src/main/resources/oracle/customer-profile.sql
+SELECT object_name, status FROM user_objects
+ WHERE object_name LIKE &#39;BS_%&#39; AND status &lt;&gt; &#39;VALID&#39;;</code></pre>
+<p>Run <code>@signal-oracle/src/test/resources/oracle/customer-profile-test.sql</code> <strong>in a dedicated disposable test session</strong>. It rolls back the session's changes. Expect <code>Customer profile assertions passed</code>. The fixture checks both sides of a transfer of ownership, shared accounts, card expiry, missing and optional legs, corrections, overlapping inserts and updates, inactive and future links, freshness, scope separation and feature fallback after withdrawal. The base transaction and signal projections remain unchanged. The installation deliberately creates <strong>no real customer links</strong>. The browser, entity endpoints and Kafka feature job remain subject-based. These new customer reads are SQL views.</p>
+<h2 id="ch6-2">Relationship model</h2>
+<div class="flow"><div><strong>Customer</strong><span>One opaque identifier and one administrative status</span></div><div><strong>Effective relationship</strong><span>Customer + instrument + start → role, exclusive end and source record</span></div><div><strong>Instrument</strong><span>One typed ACCOUNT or CARD token. Multiple customers may share a token.</span></div></div>
+
+<ul>
+<li>A customer has a bank-issued opaque key and an administrative status of <code>ACTIVE</code>, <code>RESTRICTED</code> or <code>CLOSED</code>. The status is descriptive. Changing it does not end contracts or authorize access.</li>
+<li>An instrument is a typed token, <code>ACCOUNT:&lt;senderId&gt;</code>, <code>ACCOUNT:&lt;receiverId&gt;</code> or <code>CARD:&lt;cardId&gt;</code>. It exists independently of traffic. Graph vertices can arrive after the master data. Conversely, an unregistered identifier in a payment stays visible.</li>
+<li>An account role is <code>OWNER</code>, <code>JOINT_OWNER</code> or <code>SIGNATORY</code>. A card role is <code>HOLDER</code> or <code>ADDITIONAL_HOLDER</code>. One role per customer and instrument is allowed at an instant. Different customers may hold overlapping relationships. This is intentionally a many-to-many model. A card occurrence is a separate observed payment leg. No permanent funding-account relationship is inferred.</li>
+<li>Validity is <strong>[valid_from_ms, valid_to_ms)</strong> in Unix milliseconds. Null end means open-ended. A boundary belongs to the new record. The source reference identifies the master record or change ticket. An interval cannot have zero or negative length.</li>
+<li>The trigger locks the parent instrument in the statement's final phase and checks consecutive starts for each customer. Under Oracle's default read-committed isolation, concurrent edits for one instrument serialize before validation. Keep edits for a transfer in one short transaction. Close the prior interval before opening the replacement. Use consistent instrument ordering across statements and retry the whole transaction on a deadlock. Payments never acquire this master-data lock.</li>
+<li>Validity represents business time according to the <strong>currently corrected registry</strong>. It does not preserve what an operator knew last month. Retain the source change log separately. To support as-known-at audits add immutable mapping versions with recording times and source sequence, transaction revisions, and the attribution version used for each decision.</li>
+</ul>
+<h3>Example master-data transfer</h3>
+<p>Here <code>1800000000000</code> is an illustrative handover instant H. The card stays with the previous holder until H + 60 seconds. Use a test schema. The example runs without committing so a reader can roll it back.</p>
+<pre class="sql"><code>INSERT INTO bs_customer(customer_id) VALUES (&#39;C1&#39;);
+INSERT INTO bs_customer(customer_id) VALUES (&#39;C2&#39;);
+INSERT INTO bs_instrument VALUES (&#39;ACCOUNT:A&#39;);
+INSERT INTO bs_instrument VALUES (&#39;CARD:K&#39;);
+INSERT INTO bs_customer_link VALUES (&#39;ACCOUNT:A&#39;,&#39;C1&#39;,&#39;OWNER&#39;,0,1800000000000,&#39;core-100&#39;);
+INSERT INTO bs_customer_link VALUES (&#39;ACCOUNT:A&#39;,&#39;C2&#39;,&#39;OWNER&#39;,1800000000000,NULL,&#39;core-101&#39;);
+INSERT INTO bs_customer_link VALUES (&#39;CARD:K&#39;,&#39;C1&#39;,&#39;HOLDER&#39;,0,1800000060000,&#39;cards-71&#39;);
+INSERT INTO bs_customer_link VALUES (&#39;CARD:K&#39;,&#39;C2&#39;,&#39;HOLDER&#39;,1800000060000,NULL,&#39;cards-72&#39;);
+
+INSERT INTO bs_transaction VALUES (&#39;example-t&#39;,1,1800000000000,
+  &#39;{&quot;transactionId&quot;:&quot;example-t&quot;,&quot;revision&quot;:1,&quot;eventTime&quot;:1800000000000,&quot;senderId&quot;:&quot;A&quot;,&quot;receiverId&quot;:&quot;B&quot;,&quot;cardId&quot;:&quot;K&quot;,&quot;amountMinor&quot;:350,&quot;currency&quot;:&quot;PLN&quot;,&quot;status&quot;:&quot;POSTED&quot;}&#39;);
+SELECT payment_role, subject_id, customer_id, relationship_role, source_ref
+  FROM bs_tx_customer_v WHERE transaction_id=&#39;example-t&#39; ORDER BY payment_role;
+ROLLBACK;</code></pre>
+<table>
+<thead>
+<tr>
+<th>Leg</th>
+<th>Subject</th>
+<th>Customer at H</th>
+<th>Explanation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CARD</td>
+<td>CARD:K</td>
+<td>C1</td>
+<td>The separate card handover has not occurred yet.</td>
+</tr>
+<tr>
+<td>RECEIVER</td>
+<td>ACCOUNT:B</td>
+<td>null</td>
+<td>No valid relationship was supplied. Keep the unmatched leg for follow-up.</td>
+</tr>
+<tr>
+<td>SENDER</td>
+<td>ACCOUNT:A</td>
+<td>C2</td>
+<td>The account handover took effect exactly at H.</td>
+</tr>
+</tbody>
+</table>
+<p>For a payment without a card there is no card row. For two owners of A there are two sender rows. A joint beneficiary does not multiply the sender rows. All statuses remain queryable. A higher transaction revision replaces the prior JSON and time. A reversal remains visible as <code>REVERSED</code>. Count only <code>POSTED</code> for a current posted-activity report. Use the source's original payment time if a reversal analysis needs original ownership and the new revision carries a different time.</p>
+<h2 id="ch6-3">Current profile and investigation</h2>
+<pre class="sql"><code>SELECT customer_id, customer_status, as_of_ms, account_count, card_count,
+       instruments_json, feature_count, latest_signal_ms, latest_receipt
+FROM bs_customer_profile_v WHERE customer_id = :customer_id;
+
+SELECT subject_id, relationship_role, algorithm, feature_scope, signal_id, revision,
+       event_time_ms, received_at, payload
+FROM bs_customer_feature_v WHERE customer_id = :customer_id
+ORDER BY event_time_ms DESC, signal_id;</code></pre>
+<p><code>account_count</code> includes linked signatories. <code>instruments_json</code> lists each subject, role and valid interval, ordered by subject ID. The empty value is <code>[]</code>. <code>feature_count</code> counts surviving subject and scope combinations, not payments or cases. <code>latest_signal_ms</code> is the maximum event time among those features. <code>latest_receipt</code> is the most recent database receipt among them, possibly for a different occurrence. Both are null when no features qualify. <code>as_of_ms</code> is the evaluation clock, <strong>not</strong> a guarantee that every upstream partition has caught up. Use a short read-only transaction for consistent base rows across drill-downs. For an exact common cutoff across multiple queries, bind a single evaluation time in equivalent joins because the clock can advance between statements.</p>
+<p>The proposed default is a rolling <strong>24-hour event-time</strong> view. It excludes future signals and requires current membership covering the signal time. Five-minute counters and sketches also require membership at pane start. When a relationship ends exactly at pane end, the former holder is no longer current and the incoming holder cannot inherit that pane. A null scope is a family of its own. Ties use descending revision then ascending signal ID, consistent with the Oracle entity query. Withdrawing the latest occurrence can expose a previous active one. Full history stays in <code>bs_signal_revision</code>. The database view expires observations as the clock advances, even without new events.</p>
+<p><strong>Interpretation boundary.</strong> A signal concerns an instrument. A relay can span a handover, a graph signal can refer to an older edge and a two-hop sketch may start before its five-minute pane. These are investigation leads. For decisions use <code>bs_tx_customer_v</code> for each actual transaction at its own time and role. A graph neighbor ID may be a subject rather than a transaction. Evidence arrays may be shortened. Never expose another holder's raw evidence through an unrestricted client-facing endpoint.</p>
+<h3>Keep financial totals independent of signal counts</h3>
+<pre class="sql"><code>WITH outgoing AS (
+    SELECT DISTINCT customer_id, transaction_id, revision, currency_code, amount_minor
+    FROM bs_tx_customer_v
+    WHERE customer_id = :customer_id AND payment_role = &#39;SENDER&#39;
+      AND relationship_role IN (&#39;OWNER&#39;,&#39;JOINT_OWNER&#39;) AND payment_status = &#39;POSTED&#39;
+      AND event_time_ms &gt;= :from_ms AND event_time_ms &lt; :to_ms
+)
+SELECT currency_code, COUNT(*) AS payments, SUM(amount_minor) AS total_minor
+FROM outgoing GROUP BY currency_code;</code></pre>
+<p>This measures full outgoing exposure per linked owner. Bank-wide totals must deduplicate payment IDs across joint owners. Separate inbound, outbound and card involvement. Never add amounts across currencies. For unmapped legs filter <code>customer_id IS NULL</code> and investigate source coverage, contractual gaps, token namespace and late registry loads. For demo replay the exact run prefix and shifted timestamps matter.</p>
+<h2 id="ch6-4">Operating the model</h2>
+<p>Load customers and instruments before links through a restricted master-data process. Validate completeness by source and role, including unmatched internal accounts. External beneficiaries may legitimately remain unmatched. A corrected period changes the next query immediately. Keep raw relationship history and restrict direct updates, especially deletes. Do not grant the demo owner to consumer applications.</p>
+<p>Use the transaction key or a bounded time range. The transaction view expands JSON at read time. For high-volume reporting persist the three leg keys, partition the history by time and incrementally refresh affected customers. Plan expiry work even when no new payments arrive. Profile queries aggregate active instruments and recent signals. Check execution plans under representative skew before making them an online dependency. See the <a href="#ch7">capacity and recovery plan</a>.</p>
+<p>Oracle 26ai references for the SQL used here include <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/JSON_TABLE.html">JSON_TABLE</a>, <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/JSON_ARRAYAGG.html">JSON_ARRAYAGG with ordered CLOB output</a> and <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/lnpls/transaction-processing-and-control.html">transaction control and row locking</a>.</p>
+<a class="back" href="#start">Back to contents ↑</a></article><article id="ch7"><div class="number">CHAPTER 07 / 07</div><h1>Enterprise review</h1>
+<h2 id="ch7-0">Decision for a production rollout</h2>
+<p>Use the current system for functional validation and workload characterization. <strong>Do not certify it for 200,000 transactions per second or complete detection yet.</strong> The pipeline can scale many independent accounts concurrently. A busy intermediary, sequential Oracle writes and a single graph scheduler have materially different limits. A fast publisher can mask hours of downstream backlog.</p>
+<p>The <a href="#ch6">customer model</a> and <a href="../ops/reconcile-signals.sql">revision comparison query</a> are implemented. The changes described below as targets are proposals. There is no new runtime guarantee, automatic replay service or multi-site failover in this release.</p>
+<h3>Define what “all signals” means</h3>
+<table>
+<thead>
+<tr>
+<th>Contract</th>
+<th>Count and verify</th>
+<th>What can still be missing today</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Source accountability</td>
+<td>Every acknowledged raw data record is classified as accepted, duplicate/stale or invalid. Track late eligibility separately.</td>
+<td>Duplicate/stale decisions have counters but no durable per-input disposition. A late record can be both canonical and rejected for online processing.</td>
+</tr>
+<tr>
+<td>Detection coverage</td>
+<td>Every eligible pattern under a versioned rule and event-time policy produces its expected logical observation, or a recorded coverage exception and a repair task.</td>
+<td>Late arrivals, stale deduplication state, sampling, key caps, probabilistic estimates, shard splits and correction semantics affect eligibility or recall.</td>
+</tr>
+<tr>
+<td>Delivery completeness</td>
+<td>For every committed record on both signal topics, verify the exact ID, revision and equivalent payload in the immutable Oracle history, including inactive records.</td>
+<td>A short retention period, quarantined input, conflicting duplicate or stuck partition can leave a gap.</td>
+</tr>
+<tr>
+<td>Presentation freshness</td>
+<td>A consumer knows which source partitions, rule versions and time horizon its display covers.</td>
+<td>The lab stores samples. Kafka vectors select winners. The new profile uses current memberships and a 24-hour filter. None is the completeness ledger.</td>
+</tr>
+</tbody>
+</table>
+<p>A delivery guarantee cannot turn a bounded detector into an exhaustive search. Decide whether “all” means <strong>all committed observations under the configured policy</strong> or <strong>every mathematically qualifying pattern</strong>. The second requires an exact replay or overflow path for restricted rules, and a defined global graph and time cutoff. An ANN result or a local rank is a defined approximation, not an exhaustive list.</p>
+<h2 id="ch7-1">Current implementation review</h2>
+<table>
+<thead>
+<tr>
+<th>Boundary and strength</th>
+<th>Failure or scaling risk</th>
+<th>Proposed change and release evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../ops/create-topics.sh">Kafka topics</a> separate intake, accepted versions, edges, findings and features. Provisioning defaults to 24 partitions, 3 replicas, minimum 2 in sync.</td>
+<td>These are creation defaults. Existing topics may differ. The demo has one broker. Retention and an earliest-offset restart can hide expired input.</td>
+<td>Inventory actual topic config and replica placement. Size data and transaction state logs across failure domains. Record source watermarks and alert before the oldest unverified record expires. Fail closed on disallowed offset gaps.</td>
+</tr>
+<tr>
+<td><a href="../signal-flink/src/main/java/io/bankstream/flink/CanonicalLifecycle.java">Lifecycle</a> keys by transaction ID and applies monotone revisions.</td>
+<td>A 48-hour processing-time TTL can forget an old posting. A reversal after expiry may no longer know which edges to deactivate. A correction does not retract the original online match.</td>
+<td>Maintain an immutable source revision archive with event and recording times. Define maximum correction horizon and an exception route beyond it. Recompute affected windows, paths and seeds in isolation. Compare active sets and publish higher revisions or withdrawals.</td>
+</tr>
+<tr>
+<td><a href="../signal-flink/src/main/java/io/bankstream/flink/SignalPipeline.java">Flink</a> uses keyed state, stable operator IDs, RocksDB and checkpointed Kafka transactions.</td>
+<td>Defaults include parallelism 1 and local checkpoint paths. Branches share the job and sink. Hot keys and a slow join can stall unrelated results.</td>
+<td>HA job managers, shared durable checkpoint and savepoint storage, independent failure domains, tested rescaling and restart backoff. Set operator parallelism by measured state and CPU. Split heavy motif work from common intake through <strong>one</strong> accepted observation feed.</td>
+</tr>
+<tr>
+<td><a href="../signal-flink/src/main/java/io/bankstream/flink/detector">Bounded detectors</a> constrain per-key work and expose cap counters.</td>
+<td>State grows with unique keys. A hub produces many pair matches. Observations dropped before emission cannot always carry a flag. Union-Find is shard-local.</td>
+<td>Record exact overflow keys and affected intervals before discarding state. Spill to a durable repair queue. Combine additive counters and sketches through partial aggregates. Preserve order for CEP and maintain exact keyed joins or reconcile split paths.</td>
+</tr>
+<tr>
+<td><a href="../signal-service/src/main/java/io/bankstream/service/KafkaProjection.java">Projection</a> uses independent consumer groups, committed reads and DB commit before Kafka commit.</td>
+<td>A batch currently issues SQL per row. Repeated vertex upserts serialize hubs. A permanent SQL error can stall retries. Identical ID/revision with conflicting content is treated as duplicate by the current store.</td>
+<td>Stage batches with array DML, deduplicate vertex and key operations, merge sets, preserve <strong>every</strong> signal revision. Persist receipt, payload comparison and quarantine atomically before committing offsets. Benchmark database waits, redo, commit latency and lag.</td>
+</tr>
+<tr>
+<td><a href="../signal-service/src/main/java/io/bankstream/service/GraphWorker.java">Graph worker</a> shares a read-consistent sample across built-ins and stages results atomically.</td>
+<td>A fixed delay cannot prove all edges arrived. Empty samples can be marked complete. Multiple workers can read the same seeds or outbox rows. Unrelated later edges do not reschedule seeds.</td>
+<td>Gate on projection progress and event-time cutoffs. Add indexed ready queues, leases, fencing and selective invalidation. Test delayed edges, overlapping workers, lease expiry and publication retries.</td>
+</tr>
+<tr>
+<td><a href="../signal-flink/src/main/java/io/bankstream/flink/view/FeatureView.java">Feature job</a> coalesces updates and separates scope families.</td>
+<td>64 families, 16 KiB per input and 512 KiB signal budget. TTL does not publish an expiry notification. A withdrawal can reveal older results in SQL while Kafka removes the winner.</td>
+<td>Publish an explicit freshness contract and per-subject coverage. Choose one winner and fallback policy for case systems. Emit expiry updates or enforce read-time expiry. Preserve all evidence outside the vector.</td>
+</tr>
+<tr>
+<td><a href="../signal-service/src/main/java/io/bankstream/service/SignalQueryController.java">Entity API</a> bounds query sizes and windows.</td>
+<td>The lab has no customer-level entitlement checks. Compose maps the Oracle listener to all host interfaces by default. A complete profile can reveal other holders' activity.</td>
+<td>Isolate demo and production. Put authorized investigation reads behind a gateway, scope by institution, subject and purpose, redact shared evidence and audit lookups. Keep ingestion, registry, analyst and administration privileges separate.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="ch7-2">Proposed deployment</h2>
+<div class="flow"><div><strong>Proposed intake</strong><span>Replicated source log → revision authority → durable observations and dispositions</span></div><div><strong>Parallel processing</strong><span>Keyed detectors → committed signals → receipt journal and Kafka vectors</span></div><div><strong>Graph processing</strong><span>Edge history and progress + eligible journal entries → leased workers → fenced outbox → signal log</span></div><div><strong>Investigation</strong><span>Effective-dated customer registry + projected signal history → current profiles</span></div><div><strong>Completeness</strong><span>Coverage exceptions → archive replay → corrected results. Verify signal logs against journal receipts independently.</span></div></div>
+
+<p>Only explicitly allowed online algorithms can enqueue graph work. Graph outputs cannot recursively seed the same graph pipeline. Keep transaction paths independent of graph queries. Treat the customer registry as reference data with its own progress and correction log. Gate downstream features according to the required freshness of each source.</p>
+<h3>1. Stabilize source and signal identity</h3>
+<p>Keep v1 for the implemented customer joins. The existing <code>transactions.canonical.v1</code> contains the transaction body and omits the internal <code>firstPosted</code> decision. Running the current job once per detector would duplicate canonical and edge production. To split jobs, create a versioned accepted-observation feed with transaction ID, revision, effective event time, ingestion time, source namespace and source sequence, posting eligibility, late decision and policy version. Carry the original source locator through archives. Define how to distinguish original execution time from correction time upstream.</p>
+<p>For a proposed signal v2 include detector and configuration versions, logical occurrence key, revision, active flag, observed interval, provenance references, seed ID and revision for graph outputs, sample cutoff, and coverage reasons. Keep a stable occurrence key across recomputations that replace a result. If the evidence defining the key changes, withdraw the old occurrence and insert the replacement. Allocate revisions through a single writer per key. A repeat with identical normalized content is safe to replay. Different content at the same identity and revision must create an incident. Store full evidence membership separately from the capped display list.</p>
+<p>Use a compatibility rollout. Publish one shadow feed from the authoritative lifecycle stage, run a separate group with isolated transaction prefixes and output topics, compare logical results, then switch one consumer at a time. Preserve operator IDs and state serializer compatibility for ordinary upgrades. Use explicit migrations or isolated replay when keys or state definitions change. Roll back by restoring the last compatible savepoint and original consumers, without merging shadow alerts into live cases.</p>
+<h3>2. Make completeness measurable and repairable</h3>
+<p><strong>Available now.</strong> Use <a href="../ops/reconcile-signals.sql">reconcile-signals.sql</a> with a CLOB bind supplied by an independent committed reader. It checks logical JSON equality, including retractions, against <code>bs_signal_revision</code> and checks that <code>bs_signal_current</code> has reached at least that revision. One output row corresponds to one submitted manifest record. A matching later revision alone cannot satisfy an absent historical one.</p>
+<ol type="1">
+<li>For <strong>each partition of both topics</strong>, record cluster and topic identity, the previous verified next offset, the earliest retained offset and an exclusive committed end boundary. Use an independent reader with <code>read_committed</code>, explicit assignment and no production group commits. Abort if the starting point has expired. Scan to the boundary and preserve observed positions. Offset differences alone include gaps such as control records and aborted transactions.</li>
+<li>Export small JSON arrays in <code>:expected_signals</code>. Each element contains <code>topic</code>, <code>partition</code>, <code>offset</code> and <code>value</code>, where value is the original signal <strong>object</strong>. Keep malformed records in a separate restricted exception store with their positions. Never discard an export error or treat an empty export as proof of coverage.</li>
+<li>After projection catch-up run the query on each batch, compare returned positions with the manifest, and persist the result and verified range. Example harness for one synthetic record follows. In a clean schema expect <code>MISSING_REVISION</code>.</li>
+</ol>
+<pre class="sql"><code>VARIABLE expected_signals CLOB
+BEGIN
+  :expected_signals := &#39;[{&quot;topic&quot;:&quot;signals.online.v1&quot;,&quot;partition&quot;:0,&quot;offset&quot;:42,
+    &quot;value&quot;:{&quot;signalId&quot;:&quot;sample&quot;,&quot;algorithm&quot;:&quot;FAN_IN&quot;,&quot;subjectId&quot;:&quot;ACCOUNT:B&quot;,
+      &quot;transactionId&quot;:null,&quot;eventTime&quot;:1800000000000,&quot;revision&quot;:1,&quot;active&quot;:true,
+      &quot;features&quot;:{&quot;distinct_counterparties_5m&quot;:3},&quot;evidence&quot;:[&quot;a&quot;,&quot;b&quot;,&quot;c&quot;],
+      &quot;truncated&quot;:false,&quot;scope&quot;:&quot;INCOMING:PLN&quot;}}]&#39;;
+END;
+/
+@ops/reconcile-signals.sql</code></pre>
+<ol start="4" type="1">
+<li>Retry <code>MISSING_REVISION</code> and <code>CURRENT_BEHIND</code> after checking offsets, projection exceptions and propagation time. For a durable gap, replay the archived range into a controlled projection repair process. For <code>PAYLOAD_CONFLICT</code> freeze the affected range and compare producer, policy and stored evidence. Replaying a duplicate key cannot overwrite the existing immutable revision. Reject <code>INVALID_MANIFEST</code> or SQL errors and fix the export. Advance the verification cursor only when all expected positions reconcile.</li>
+<li>The query checks supplied observations only. It cannot discover omitted source partitions, lost pre-emission matches or extra database rows. A production auditor needs a persisted independent range inventory, reverse checks, a quarantine workflow and archival restore drills. Use separate counts for unique logical occurrences, revisions and physical deliveries.</li>
+</ol>
+<p><strong>Target receipt protocol.</strong> In one Oracle transaction, persist immutable revisions and current winners, store the source locator and outcome for every projected record, and advance a per-partition next offset only for the processed batch. Fence rebalanced writers by assignment generation and expected previous position. Commit Kafka offsets after that transaction. A crash before commit rolls back the batch. A crash between commits replays it idempotently. Retain the source journal longer than the worst outage, replay and investigation horizon. Quarantine with a durable payload reference and an owner. A quarantined valid signal is outstanding until recovered. Compare the independent audit stream to these receipts.</p>
+<h3>3. Coordinate graph workers</h3>
+<p>Record an edge-projection barrier per source partition for each cutoff, including idle-partition policy. A seed becomes ready only when all required barriers have passed and their writes are durable. A Kafka offset by itself does not order two different topics. For repeatable graph analysis retain versioned edges and a snapshot identifier. Schedule recomputation of affected seeds for late changes, backed by an index of subjects, evidence and time ranges. Do not rely solely on short evidence lists to find affected seeds.</p>
+<p>Use a short locking transaction to claim ready rows with worker ID, lease expiry, retry count and a monotone fencing token. Oracle documents <a href="https://docs.oracle.com/en/database/oracle/oracle-database/26/sqlrf/SELECT.html">row locking with SKIP LOCKED</a>. Commit the claim before expensive graph reads. Recheck the token and seed revision on final staging, including any vector writes that must be consistent. Claim outbox rows independently, preserve order per signal, mark publication only after acknowledgement, reclaim expired leases and tolerate duplicate delivery. Partition by seed affinity and add fair scheduling between rules. Index unpublished rows and the oldest available work. Limit retry storms and surface permanently failing seeds. Until implemented, operate one active scheduler.</p>
+<h3>4. Protect performance under skew</h3>
+<table>
+<thead>
+<tr>
+<th>Planning example</th>
+<th>Consequence at 200,000 new posted payments/s</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Steady traffic, two optional tokens per payment</td>
+<td>60 million events per five-minute pane, 800,000 entity-role facts/s and 600,000 edge changes/s. One transaction merge plus three statements per edge gives about <strong>2 million SQL executions/s</strong> before signals, retries and identity lookups in the current write path.</td>
+</tr>
+<tr>
+<td>Distinct IDs retained for 48 h</td>
+<td>Up to 34.56 billion keys. Measure encoded and indexed state, checkpoint change rate, compaction, restore bandwidth and temporary headroom. Even 200 bytes per key would represent about 6.9 TB before overhead.</td>
+</tr>
+<tr>
+<td>0.1% seed occurrences relative to payments</td>
+<td>200 analyses/s. A seed can create 5 summaries and 24 targets, up to 5,800 active built-in outputs/s in this example. Multiple relays per transfer can produce an even higher ratio.</td>
+</tr>
+<tr>
+<td>Base scheduler, when enabled</td>
+<td>8 seeds divided across two algorithms per cycle, then 2 s delay. Even ignoring work, at most 4/s total and 2/s for one type. With 200/s incoming, at least 11,760 additional seeds per minute wait. Demo delay is 1 s. Neither setting measures actual capacity.</td>
+</tr>
+<tr>
+<td>Default connectivity and motif limits</td>
+<td>16 × 4,096 vertex slots per epoch across shards, with repeated vertices possible. A hub with 64 matching inputs and 64 outputs can produce 4,096 candidate pairs. Adding partitions alone cannot fix a single hot key or missing cross-shard connectivity.</td>
+</tr>
+</tbody>
+</table>
+<p>Select parallelism from <strong>measured</strong> sustainable throughput per worker at the required p99. For example, at 5,000 events/s per task and a target utilization of 65%, 200,000 / (5,000 × 0.65) rounds up to 62 tasks. Verify source partition count, active slots, data skew, restart capacity and the slowest database path. With a 10-minute outage at 200,000/s, 120 million inputs accumulate. Draining in 20 minutes during normal intake requires 300,000/s total sustained processing, with comparable surplus at every amplified stage.</p>
+<p>Use a bounded pool and admission control per database workload. Partition and compress retained history after measuring index maintenance, pruning and redo. Use stable current-row keys and time-based archival partitions. Scale readers separately from writers and validate replica staleness. For an Oracle HA deployment evaluate supported clustered service and standby options against failure domains, licensed features and recovery objectives. Validate JDBC reconnection, standbys and restore procedures on the chosen topology. The local Free image establishes SQL compatibility only.</p>
+<h2 id="ch7-3">Delivery sequence and release gates</h2>
+<table>
+<thead>
+<tr>
+<th>Priority</th>
+<th>Deliverable</th>
+<th>Demonstration required before promotion</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>P0, correctness</td>
+<td>Source inventory, receipt ledger, retained input and signal archives, coverage exceptions, range auditor, authorized evidence access</td>
+<td>Every valid committed revision in a frozen range matches. No unresolved payload conflicts. All invalid and late inputs have a disposition. Duplicate delivery creates no additional case.</td>
+</tr>
+<tr>
+<td>P1, capacity</td>
+<td>Shared recovery state, separate hot branches, staged bulk writes, lag monitoring, fenced graph work and outbox</td>
+<td>Stable backlog and bounded oldest item by partition and algorithm across normal, hot-key and window-close peaks. Verify detector recall against exact reference results.</td>
+</tr>
+<tr>
+<td>P2, continuity</td>
+<td>Cross-failure-domain replication, restore drills, correction replay, controlled schema evolution, encrypted transport and audited recovery access</td>
+<td>Prove agreed recovery time and acceptable data loss with a whole-zone outage, service failover and isolated archive restore. Reconcile again after recovery.</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Suggested qualification run.</strong> Exercise 10k, 50k, 100k and 200k/s with real event-size distributions and a 300k/s burst. Run an hour at peak, then a soak spanning 24-hour and 48-hour expiry. Include equal timestamps, mixed currencies, skewed merchants, delayed versions, invalid inputs, joint ownership transfers and withdrawals. Measure p50/p95/p99 separately from producer send to committed online output, pane end to result, seed to projected graph revision and source receipt to visible customer profile. Use synchronized clocks and distinguish replay event age from processing time. Record denominator, missing cases, cap rate, false positives and provisional observations alongside latency. The lab generator's 100,000/s target ceiling and million-record limit require an external load driver for this test.</p>
+<p><strong>Fault injection.</strong> Interrupt a checkpoint, restart a task manager, isolate a broker, stop Oracle mid-batch, force a rebalance between DB and offset commits, restart the relay after acknowledgement, withhold an edge past the settle delay and replay a correction after TTL. Verify checkpoint recovery, occurrence IDs, quarantine, withdrawals, duplicate suppression and exact position coverage. Require zero unexplained losses. Set explicit time budgets with the business owner before release.</p>
+<p><strong>Observe continuously.</strong> Extend <a href="../ops/prometheus-rules.yml">existing alerts</a> with verification cursor age, oldest unreconciled signal, partition retention headroom, last completed checkpoint, watermark skew, per-subtask load, dropped state, profile staleness, oldest pending seed and unpublished outbox age. Current projection lag and connected gauges are diagnostic. Green readiness and a completed demo checklist do not establish completeness. Maintain tested runbooks for pausing traffic, archive recovery, rebuilding projections and reopening after verification.</p>
+<a class="back" href="#start">Back to contents ↑</a></article></section></main></html>
