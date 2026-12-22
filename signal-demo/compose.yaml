@@ -53,7 +53,7 @@ services:
     environment:
       ORACLE_PWD: "${DEMO_ORACLE_ADMIN_PASSWORD:-BankStreamDemoSys01}"
     ports:
-      - "${DEMO_ORACLE_BIND_IP:-127.0.0.1}:${DEMO_ORACLE_PORT:-1521}:1521"
+      - "${DEMO_ORACLE_BIND_IP:-0.0.0.0}:${DEMO_ORACLE_PORT:-1521}:1521"
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
@@ -176,7 +176,7 @@ services:
       DEMO_ENABLE_ANN: "${DEMO_ENABLE_ANN:-true}"
       DEMO_WAIT_SECONDS: "${DEMO_WAIT_SECONDS:-180}"
     ports:
-      - "127.0.0.1:${DEMO_PORT:-8082}:8082"
+      - "0.0.0.0:${DEMO_PORT:-8082}:8082"
     depends_on:
       signal-service:
         condition: service_healthy
