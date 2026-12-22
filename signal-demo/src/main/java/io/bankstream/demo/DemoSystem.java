@@ -105,7 +105,8 @@ final class DemoSystem implements AutoCloseable {
                     || name.equals("bank_signals_projection_lag")) {
                 String tags = line.substring(name.length(), separator);
                 String topic = tags.contains("topic=\"" + Topics.EDGES + "\"") ? "edges"
-                        : tags.contains("topic=\"" + Topics.SIGNALS + "\"") ? "online" : null;
+                        : tags.contains("topic=\"" + Topics.SIGNALS + "\"") ? "online"
+                        : tags.contains("topic=\"" + Topics.GRAPH_SIGNALS + "\"") ? "graph" : null;
                 if (topic == null || (name.endsWith("_records_total") && !tags.contains("outcome=\"written\""))) {
                     return;
                 }

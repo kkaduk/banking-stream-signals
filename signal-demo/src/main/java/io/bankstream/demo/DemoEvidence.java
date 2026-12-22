@@ -287,9 +287,24 @@ final class DemoEvidence {
     }
 
     boolean graphExampleComplete() {
-        return graphSeed != null && oracleSeed != null && !oracleEdges.isEmpty() && oracleSignal != null
+        return oracleSignal != null && graphExampleCaptured();
+    }
+
+    private boolean graphExampleCaptured() {
+        return graphSeed != null && oracleSeed != null && !oracleEdges.isEmpty()
                 && Scenario.GRAPH_ALGORITHMS.stream().allMatch(signals::containsKey)
                 && (!annEnabled || signals.containsKey(ANN));
+    }
+
+    boolean onlyStoragePending(RunMetrics metrics) {
+        if (!needsOracleSignal() || metrics.expectedClocks() == 0 || observedClocks() < metrics.expectedClocks()) {
+            return false;
+        }
+        return switch (metrics.mode()) {
+            case GUIDED_MODE -> checks().stream().allMatch(check -> check.observed() || check.id().equals("ORACLE_SIGNAL"));
+            case "GRAPH" -> graphExampleCaptured();
+            default -> false;
+        };
     }
 
     boolean customCaptureComplete(boolean quiet) {

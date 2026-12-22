@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,7 +86,7 @@ public final class DemoMain {
         int port = boundedInt("DEMO_PORT", 8082, 1, 65535);
         String host = env("DEMO_HOST", "0.0.0.0");
         HttpServer server = HttpServer.create(new InetSocketAddress(host, port), 0);
-        ExecutorService worker = Executors.newSingleThreadExecutor();
+        ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
         ExecutorService web = Executors.newFixedThreadPool(4);
         DemoSystem system = new DemoSystem(brokers, env("FLINK_REST_URL", "http://localhost:8081"), signalApi);
         server.setExecutor(web);
@@ -117,7 +119,7 @@ public final class DemoMain {
         System.out.println("Banking stream signals demo listening on port " + port);
     }
 
-    private void handleRun(HttpExchange exchange, ExecutorService worker) throws IOException {
+    private void handleRun(HttpExchange exchange, ScheduledExecutorService worker) throws IOException {
         switch (exchange.getRequestMethod()) {
             case "GET" -> json(exchange, 200, latest.get());
             case "POST" -> startRun(exchange, worker, RUN_PATH);
@@ -132,7 +134,7 @@ public final class DemoMain {
         }
     }
 
-    private void startRun(HttpExchange exchange, ExecutorService worker, String path) throws IOException {
+    private void startRun(HttpExchange exchange, ScheduledExecutorService worker, String path) throws IOException {
         if (!"POST".equals(exchange.getRequestMethod())) {
             methodNotAllowed(exchange, "POST");
             return;
@@ -180,7 +182,14 @@ public final class DemoMain {
             DemoRunner.Request submitted = request;
             worker.submit(() -> {
                 try {
-                    runner.run(id, submitted, stop, latest::set);
+                    runner.run(id, submitted, stop, latest::set).ifPresent(evidence -> {
+                        var capture = latest.get();
+                        var waiting = evidence.snapshot("VERIFYING",
+                                "Checking Oracle every 15 seconds for up to an hour. A new run replaces this check.",
+                                capture.published(), capture.metrics());
+                        latest.set(waiting);
+                        verifyStorage(worker, evidence, waiting, System.nanoTime() + Duration.ofHours(1).toNanos());
+                    });
                 } finally {
                     active.compareAndSet(stop, null);
                 }
@@ -205,6 +214,30 @@ public final class DemoMain {
                 }
             }
         }
+    }
+
+    private void verifyStorage(ScheduledExecutorService worker, DemoEvidence evidence,
+                               DemoEvidence.Snapshot waiting, long deadline) {
+        worker.schedule(() -> {
+            if (latest.get() != waiting) {
+                return;
+            }
+            try {
+                runner.probeStoredSignal(evidence);
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            boolean confirmed = !evidence.needsOracleSignal();
+            if (!confirmed && System.nanoTime() < deadline) {
+                verifyStorage(worker, evidence, waiting, deadline);
+                return;
+            }
+            // A new run can replace the snapshot while the HTTP request is in flight.
+            latest.compareAndSet(waiting, evidence.snapshot(confirmed ? "COMPLETE" : "INCOMPLETE",
+                    confirmed ? "Oracle confirmed the stored graph signal." : "Oracle signal lookup remained unconfirmed.",
+                    waiting.published(), waiting.metrics()));
+        }, 15, TimeUnit.SECONDS);
     }
 
     private static void handleFlink(HttpExchange exchange, DemoSystem system) throws IOException {

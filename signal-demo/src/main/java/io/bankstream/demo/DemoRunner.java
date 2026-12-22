@@ -61,7 +61,8 @@ final class DemoRunner {
         run(id, Request.guided(), new AtomicBoolean(), updates);
     }
 
-    void run(String id, Request request, AtomicBoolean stop, Consumer<DemoEvidence.Snapshot> updates) {
+    // Only the two small built-in examples can retain evidence for a delayed Oracle lookup.
+    Optional<DemoEvidence> run(String id, Request request, AtomicBoolean stop, Consumer<DemoEvidence.Snapshot> updates) {
         DemoEvidence evidence = null;
         Published sent = new Published(request.mode(), request.planned());
         try (request;
@@ -110,7 +111,7 @@ final class DemoRunner {
             }
             if (stop.get() && sent.count == 0) {
                 updates.accept(snapshot(evidence, sent, "CANCELLED", "Stopped. Kafka retains transactions already acknowledged."));
-                return;
+                return Optional.empty();
             }
             // Each raw partition must advance before Flink can close the event-time panes.
             sent.expectedClocks = ids.size();
@@ -126,6 +127,9 @@ final class DemoRunner {
                 clock.get(12, TimeUnit.SECONDS);
             }
             observe(request, evidence, sent, consumer, stop, updates);
+            if (!stop.get() && evidence.onlyStoragePending(sent.metrics())) {
+                return Optional.of(evidence);
+            }
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             updates.accept(failed(id, evidence, sent, "CANCELLED", "The run was interrupted."));
@@ -134,6 +138,7 @@ final class DemoRunner {
                     ? failure.getMessage() : "Run stopped during " + sent.phase + " (" + failure.getClass().getSimpleName() + ").";
             updates.accept(failed(id, evidence, sent, "FAILED", message));
         }
+        return Optional.empty();
     }
 
     private DemoEvidence.Snapshot failed(String id, DemoEvidence evidence, Published sent, String state, String message) {
@@ -330,6 +335,10 @@ final class DemoRunner {
         if (evidence.needsOracleSeed()) {
             lookupSignal(evidence.graphSeed()).ifPresent(evidence::storedSeed);
         }
+        probeStoredSignal(evidence);
+    }
+
+    void probeStoredSignal(DemoEvidence evidence) throws InterruptedException {
         if (evidence.needsOracleSignal()) {
             lookupSignal(evidence.publishedGraphSignal()).ifPresent(evidence::storedSignal);
         }

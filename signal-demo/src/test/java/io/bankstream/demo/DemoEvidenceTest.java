@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.sun.net.httpserver.HttpServer;
 import io.bankstream.contracts.CoverageIssue;
 import io.bankstream.contracts.FeatureVector;
 import io.bankstream.contracts.GraphEdge;
@@ -12,9 +13,13 @@ import io.bankstream.contracts.Json;
 import io.bankstream.contracts.Signal;
 import io.bankstream.contracts.Topics;
 import io.bankstream.contracts.TransactionEvent;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class DemoEvidenceTest {
@@ -205,9 +210,51 @@ class DemoEvidenceTest {
         }
         assertTrue(graph.customCaptureComplete(true));
         assertFalse(graph.graphExampleComplete());
+        var metrics = new DemoEvidence.RunMetrics("GRAPH", 14, 0, 0, 1, Map.of(), Map.of(), Map.of(), 0);
+        assertFalse(graph.onlyStoragePending(metrics));
+        graph.accept(Topics.TRANSACTIONS, Json.write(transaction("clock-" + scenario.runId() + "~0", 903000, "clock")));
+        assertTrue(graph.onlyStoragePending(metrics));
         graph.storedSignal(graph.publishedGraphSignal());
+        assertFalse(graph.onlyStoragePending(metrics));
         assertTrue(graph.graphExampleComplete());
         assertEquals(seed, graph.snapshot("COMPLETE", "", 14).oracleSeed());
+    }
+
+    @Test
+    void delayedReadbackRequiresThePublishedSignalAndStopsAfterConfirmation() throws Exception {
+        String hub = scenario.subjects().get("hub-a");
+        Signal expected = signal("GRAPH:TAINT:123", "GRAPH_TAINT", hub, null, Map.of());
+        send(Topics.GRAPH_SIGNALS, expected);
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var calls = new AtomicInteger();
+        server.createContext("/api/v1/signals/" + expected.signalId(), exchange -> {
+            try (exchange) {
+                int attempt = calls.incrementAndGet();
+                if (attempt == 1) {
+                    exchange.sendResponseHeaders(404, -1);
+                    return;
+                }
+                Signal result = attempt == 2 ? signal("other", "GRAPH_TAINT", hub, null, Map.of()) : expected;
+                byte[] body = Json.write(result).getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            var runner = new DemoRunner("unused", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    Duration.ofSeconds(1), true);
+            runner.probeStoredSignal(evidence);
+            assertFalse(passed("ORACLE_SIGNAL"));
+            runner.probeStoredSignal(evidence);
+            assertFalse(passed("ORACLE_SIGNAL"));
+            runner.probeStoredSignal(evidence);
+            assertTrue(passed("ORACLE_SIGNAL"));
+            runner.probeStoredSignal(evidence);
+            assertEquals(3, calls.get());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test
@@ -221,11 +268,12 @@ class DemoEvidenceTest {
                 bank_signals_projection_lag{topic="graph.edges.v1",worker="0"} 4932
                 bank_signals_projection_lag{topic="graph.edges.v1",worker="1"} 200
                 bank_signals_projection_lag{topic="signals.online.v1",worker="0"} -1
+                bank_signals_projection_lag{topic="signals.graph.v1",worker="0"} 712
                 bank_signals_graph_pending{algorithm="FAN_IN",application="signal-service"} 884
                 bank_signals_graph_pending{algorithm="RAPID_RELAY",application="signal-service"} 24888
                 """);
         assertEquals(Map.of("edges_written", 0L, "edges_retries", 342L, "online_written", 20L,
-                "edges_lag", 4932L, "fan_in_pending", 884L, "rapid_relay_pending", 24888L), metrics);
+                "edges_lag", 4932L, "graph_lag", 712L, "fan_in_pending", 884L, "rapid_relay_pending", 24888L), metrics);
     }
 
     @Test

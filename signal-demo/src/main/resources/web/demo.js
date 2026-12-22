@@ -7,7 +7,7 @@ const dialog = byId("evidence-dialog");
 const activeStates = new Set(["STARTING", "PUBLISHING", "OBSERVING", "CANCELLING", "STOPPING"]);
 const stateLabels = {
   READY: "Ready", STARTING: "Connecting", PUBLISHING: "Publishing", OBSERVING: "Collecting evidence",
-  COMPLETE: "Run complete", INCOMPLETE: "Observation ended", FAILED: "Run failed",
+  VERIFYING: "Confirming storage", COMPLETE: "Run complete", INCOMPLETE: "Observation ended", FAILED: "Run failed",
   CANCELLED: "Stopped", CANCELLING: "Stopping", STOPPING: "Stopping"
 };
 const topics = {
@@ -178,12 +178,13 @@ function renderDetail() {
   const hasSample = (check.id === "DECISIONS" && view.coverage.decisions.length)
     || (check.id === "REPAIRS" && view.coverage.issues.length);
   const evidence = check.observed || hasSample ? evidenceFor(check.id) : null;
-  const key = JSON.stringify([view.runId, check, evidence]);
+  const key = JSON.stringify([view.runId, view.state, check, evidence]);
   if (key === detailKey) return;
   detailKey = key;
   setText(byId("detail-stage"), check.stage === "Oracle" ? "Oracle graph" : check.stage);
   setText(byId("detail-title"), check.label);
-  setText(byId("detail-state"), evidence?.note ?? (activeStates.has(view.state) ?
+  setText(byId("detail-state"), evidence?.note ?? (view.state === "VERIFYING" && check.id === "ORACLE_SIGNAL"
+    ? view.message : activeStates.has(view.state) ?
     "Waiting for a record from this run." : "This observation has no matching evidence from the current run."));
   const meaning = explanations[check.id];
   setText(byId("detail-explanation"), meaning);
@@ -283,6 +284,7 @@ function outputs(topic) {
 
 function checkStatus(check) {
   if (check.observed) return "Observed";
+  if (check.id === "ORACLE_SIGNAL" && view.state === "VERIFYING") return "Confirming storage";
   if (view.state === "READY") return "Ready";
   if (check.stage === "Oracle") {
     if (!activeStates.has(view.state)) {
@@ -306,7 +308,8 @@ function graphProgress() {
   if (view.state === "FAILED") return ["Run failed", view.message];
   if (outputs(topics.graph)) return ["Graph signals received", view.oracleSignal
     ? "Oracle confirmed a published result. Open a row below to inspect the subject, scope and signal features."
-    : "Kafka has graph output. The dashboard has yet to confirm a matching result through the Oracle API."];
+    : "Kafka has graph output. The dashboard has yet to confirm a matching result through the Oracle API."
+      + (metrics.graph_lag > 0 ? " Graph result projection lag · " + format(metrics.graph_lag) + " offsets." : "")];
   if (!outputs(topics.decisions) && !view.canonical) return [active ? "Waiting for Flink" : "No Flink output captured",
     "Kafka acknowledged " + format(view.published) + " inputs. Check the transaction job and completed checkpoints in Flink."];
   if (!seed) return [active ? "Looking for fan-in or a rapid relay" : "No graph seed captured",
@@ -362,6 +365,9 @@ function renderMonitor() {
   const backlog = "Pending in Oracle · Fan-in " + queued(metrics.fan_in_pending)
     + " · Rapid relay " + queued(metrics.rapid_relay_pending);
   const status = byId("monitor-status");
+  byId("graph-delivery").hidden = audit;
+  setText(byId("graph-delivery"), "Graph result storage · " + queued(metrics.graph_written) + " written · "
+    + queued(metrics.graph_retries) + " retries · " + queued(metrics.graph_lag) + " offsets behind");
   const missing = Object.values(values).every(value => value == null);
   const stale = scan > 0 && Date.now() / 1000 - scan > 180;
   setText(byId("monitor-title"), audit ? "Independent Oracle audit" : "Graph worker");

@@ -124,7 +124,7 @@ Check progress twice, a few seconds apart. The counters cover all runs since ser
 
 ```bash
 curl -fsS http://127.0.0.1:8086/actuator/prometheus |
-  grep -E '^bank_signals_(projection_(records|retries)_total.*(graph.edges.v1|signals.online.v1)|graph_.*_total)'
+  grep -E '^bank_signals_(projection_(lag|records_total|retries_total).*(graph.edges.v1|signals.online.v1|signals.graph.v1)|graph_.*_total)'
 docker compose -f signal-demo/compose.yaml logs --since 2m --no-color signal-service |
   grep -E 'Projection retry|Graph worker retry|Seed will be retried' | tail -15
 ```
@@ -132,6 +132,8 @@ docker compose -f signal-demo/compose.yaml logs --since 2m --no-color signal-ser
 ### Run the Oracle graph example
 
 Choose **Oracle graph → Run graph example** after the service can write edges and online signals. This publishes 14 synthetic transfers through Kafka and Flink, with three senders and three recipients per hub plus one onward transfer from each group. Watch **Fan in** and **Rapid relays** first. Then check **Sampled edges**, **Graph signals** and the individual algorithms. The dashboard reads live results only. The five-input revision example in Coverage cannot trigger graph analysis.
+
+If **Oracle signal lookup** is the only outstanding requirement, leave the dashboard on **Confirming storage**. After Kafka capture closes, the web demo retries the read every 15 seconds for up to an hour. It sends no additional payments. Starting another run or restarting the dashboard replaces this check.
 
 ## Update an existing demo dashboard
 
