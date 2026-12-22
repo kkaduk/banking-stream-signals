@@ -93,6 +93,9 @@ final class DemoRunner {
                 if (scenario != null) {
                     var events = scenario.transactions().iterator();
                     source = () -> events.hasNext() ? events.next() : null;
+                } else if (request.isGraph()) {
+                    var events = Scenario.graphPayments(id, paneStart).iterator();
+                    source = () -> events.hasNext() ? events.next() : null;
                 } else if (cursor != null) {
                     long delta = request.replay() ? paneStart + 1000 - request.upload().minEventTime() : 0;
                     source = () -> {
@@ -122,7 +125,7 @@ final class DemoRunner {
             for (Future<RecordMetadata> clock : clocks) {
                 clock.get(12, TimeUnit.SECONDS);
             }
-            observe(request.isGuided(), evidence, sent, consumer, stop, updates);
+            observe(request, evidence, sent, consumer, stop, updates);
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
             updates.accept(failed(id, evidence, sent, "CANCELLED", "The run was interrupted."));
@@ -200,7 +203,7 @@ final class DemoRunner {
         }
     }
 
-    private void observe(boolean guided, DemoEvidence evidence, Published sent, KafkaConsumer<String, String> consumer,
+    private void observe(Request request, DemoEvidence evidence, Published sent, KafkaConsumer<String, String> consumer,
                          AtomicBoolean stop, Consumer<DemoEvidence.Snapshot> updates) throws InterruptedException {
         long nextProbe = System.nanoTime();
         long stopAt = nextProbe + wait.toNanos();
@@ -224,10 +227,12 @@ final class DemoRunner {
                 clocksSeen = true;
                 lastActivity = now;
             }
-            boolean finished = clocksSeen && (guided ? evidence.checks().stream().allMatch(DemoEvidence.Check::observed)
-                    : now - lastActivity >= Duration.ofSeconds(15).toNanos());
+            boolean finished = clocksSeen && (request.isGuided()
+                    ? evidence.checks().stream().allMatch(DemoEvidence.Check::observed)
+                    : request.isGraph() ? evidence.graphExampleComplete()
+                    : evidence.customCaptureComplete(now - lastActivity >= Duration.ofSeconds(15).toNanos()));
             if (finished) {
-                updates.accept(snapshot(evidence, sent, "COMPLETE", guided
+                updates.accept(snapshot(evidence, sent, "COMPLETE", request.isGuided() || request.isGraph()
                         ? "All expected outputs were observed" : "Capture complete. Explore the results this stream produced."));
                 return;
             }
@@ -322,12 +327,17 @@ final class DemoRunner {
             oracleGet("/api/v1/entities/" + subject + "/neighborhood?limit=20&from=" + start
                     + "&asOf=" + end, Neighborhood.class).ifPresent(value -> evidence.storedNeighborhood(value.edges()));
         }
-        if (evidence.needsOracleSignal()) {
-            Signal observed = evidence.publishedGraphSignal();
-            oracleGet("/api/v1/signals/" + observed.signalId(), Signal.class)
-                    .filter(stored -> stored.signalId().equals(observed.signalId()) && stored.revision() >= observed.revision())
-                    .ifPresent(evidence::storedSignal);
+        if (evidence.needsOracleSeed()) {
+            lookupSignal(evidence.graphSeed()).ifPresent(evidence::storedSeed);
         }
+        if (evidence.needsOracleSignal()) {
+            lookupSignal(evidence.publishedGraphSignal()).ifPresent(evidence::storedSignal);
+        }
+    }
+
+    private Optional<Signal> lookupSignal(Signal observed) throws InterruptedException {
+        return oracleGet("/api/v1/signals/" + URLEncoder.encode(observed.signalId(), StandardCharsets.UTF_8), Signal.class)
+                .filter(stored -> stored.signalId().equals(observed.signalId()) && stored.revision() >= observed.revision());
     }
 
     private <T> Optional<T> oracleGet(String path, Class<T> type) throws InterruptedException {
@@ -376,16 +386,27 @@ final class DemoRunner {
             return new Request("GUIDED", null, null, true);
         }
 
+        static Request graph() {
+            return new Request("GRAPH", null, null, true);
+        }
+
+        boolean isGraph() {
+            return mode.equals("GRAPH");
+        }
+
         boolean isGuided() {
             return mode.equals("GUIDED");
         }
 
         int planned() {
+            if (isGraph()) {
+                return Scenario.graphPayments("preview", 0).size();
+            }
             return isGuided() ? 25 : upload == null ? generator.count() : upload.count();
         }
 
         int partition(List<Integer> partitions, TransactionEvent event, int ordinal) {
-            if (isGuided()) {
+            if (isGuided() || isGraph()) {
                 return partitions.get(0);
             }
             return StreamRouting.route(partitions, generator == null ? StreamInput.PartitionStrategy.KEYED

@@ -17,6 +17,7 @@ class ScenarioTest {
         Scenario scenario = Scenario.inPane("demo-a", start);
         List<TransactionEvent> events = scenario.transactions();
         assertEquals(25, events.size());
+        assertEquals(Scenario.graphPayments("demo-a", start.toEpochMilli()), events.subList(2, 16));
         List<Long> timestamps = events.stream().map(TransactionEvent::eventTime).toList();
         assertEquals(timestamps.stream().sorted().toList(), timestamps);
         assertEquals(start.plusSeconds(300).toEpochMilli(), scenario.paneEnd());

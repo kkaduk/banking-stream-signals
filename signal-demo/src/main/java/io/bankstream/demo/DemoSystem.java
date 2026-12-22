@@ -27,7 +27,7 @@ import org.apache.kafka.common.TopicPartitionInfo;
 final class DemoSystem implements AutoCloseable {
     private static final Set<String> SERVICE_METRICS = Set.of(
             "bank_signals_audit_scan_epoch", "bank_signals_audit_offsets_remaining", "bank_signals_repair_open",
-            "bank_signals_graph_barrier_waits_total", "bank_signals_graph_seeds_staged_total",
+            "bank_signals_graph_retries_total", "bank_signals_graph_barrier_waits_total", "bank_signals_graph_seeds_staged_total",
             "bank_signals_graph_outbox_published_total");
     private final String flinkUrl;
     private final String signalUrl;
@@ -77,7 +77,8 @@ final class DemoSystem implements AutoCloseable {
                 }
             }
         });
-        String readiness = request(signalUrl + "/actuator/health/readiness")
+        // Let Hikari's two-second acquisition timeout return a useful HTTP 503.
+        String readiness = request(signalUrl + "/actuator/health/readiness", Duration.ofSeconds(4))
                 .map(reply -> switch (reply.statusCode()) {
                     case 200 -> decode(reply.body()).map(value -> value.path("status").asText("UNKNOWN")).orElse("UNKNOWN");
                     case 503 -> "DOWN";
@@ -90,7 +91,7 @@ final class DemoSystem implements AutoCloseable {
                 kafkaPartitions(), metrics);
     }
 
-    // Only expose the six deployment-wide counters and gauges used by the dashboard.
+    // Only expose deployment-wide counters and gauges used by the dashboard.
     static Map<String, Long> serviceMetrics(String scrape) {
         Map<String, Long> metrics = new HashMap<>();
         scrape.lines().filter(line -> line.startsWith("bank_signals_")).forEach(line -> {
@@ -100,15 +101,35 @@ final class DemoSystem implements AutoCloseable {
                 return;
             }
             String name = line.substring(0, labels < 0 ? separator : labels);
-            if (SERVICE_METRICS.contains(name)) {
-                try {
-                    double value = Double.parseDouble(line.substring(separator).strip());
-                    if (Double.isFinite(value) && value >= 0) {
-                        metrics.put(name, (long) value);
-                    }
-                } catch (NumberFormatException unavailable) {
-                    // Ignore individual unavailable samples without interrupting status refresh.
+            if (name.equals("bank_signals_projection_retries_total") || name.equals("bank_signals_projection_records_total")
+                    || name.equals("bank_signals_projection_lag")) {
+                String tags = line.substring(name.length(), separator);
+                String topic = tags.contains("topic=\"" + Topics.EDGES + "\"") ? "edges"
+                        : tags.contains("topic=\"" + Topics.SIGNALS + "\"") ? "online" : null;
+                if (topic == null || (name.endsWith("_records_total") && !tags.contains("outcome=\"written\""))) {
+                    return;
                 }
+                name = topic + (name.endsWith("_records_total") ? "_written" : name.endsWith("_lag") ? "_lag" : "_retries");
+            } else if (name.equals("bank_signals_graph_pending")) {
+                String tags = line.substring(name.length(), separator);
+                if (tags.contains("algorithm=\"FAN_IN\"")) {
+                    name = "fan_in_pending";
+                } else if (tags.contains("algorithm=\"RAPID_RELAY\"")) {
+                    name = "rapid_relay_pending";
+                } else {
+                    return;
+                }
+            } else if (!SERVICE_METRICS.contains(name)) {
+                return;
+            }
+            try {
+                double value = Double.parseDouble(line.substring(separator).strip());
+                if (Double.isFinite(value) && value >= 0) {
+                    // Lag is a per-worker maximum. Show the most delayed worker per topic.
+                    metrics.merge(name, (long) value, Math::max);
+                }
+            } catch (NumberFormatException unavailable) {
+                // Ignore individual unavailable samples without interrupting status refresh.
             }
         });
         return Map.copyOf(metrics);
@@ -141,9 +162,13 @@ final class DemoSystem implements AutoCloseable {
     }
 
     private Optional<HttpResponse<String>> request(String url) {
+        return request(url, Duration.ofMillis(1800));
+    }
+
+    private Optional<HttpResponse<String>> request(String url, Duration timeout) {
         try {
             return Optional.of(http.send(HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofMillis(1800)).GET().build(), HttpResponse.BodyHandlers.ofString()));
+                    .timeout(timeout).GET().build(), HttpResponse.BodyHandlers.ofString()));
         } catch (InterruptedException stopped) {
             Thread.currentThread().interrupt();
         } catch (IOException | IllegalArgumentException unavailable) {

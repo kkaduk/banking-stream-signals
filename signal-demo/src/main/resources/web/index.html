@@ -150,14 +150,19 @@
           <div class="tab-explanation" data-explanation="Flink"><strong>How to read this tab</strong><p>Online signals record a matched event-time pattern. A windowed detector can publish after the watermark passes the end of its window. Open a row to inspect the scope, input IDs, and resulting metrics.</p></div>
           <div class="tab-explanation" data-explanation="Pipeline" hidden><strong>How to read this tab</strong><p>Published records show the producer input. Canonical revisions reflect validation and deduplication. Edge changes show graph updates, while feature vectors combine evidence for a subject.</p></div>
           <div class="tab-explanation" data-explanation="Coverage" hidden><strong>How to read this tab</strong><p>Each Kafka input gets a Flink decision. A retry can explain why fewer revisions reached the graph. A coverage issue marks evidence to review or replay. It does not mean fraud or confirm a completed repair.</p></div>
-          <div class="tab-explanation" data-explanation="Oracle" hidden><strong>How to read this tab</strong><p>Graph signals describe patterns in the neighborhood of a detector seed. Follow the scope and evidence IDs to interpret propagation, connectivity, or nearest-neighbor distance. A signal can arrive after the online finding that triggered it.</p></div>
+          <section class="subpane" id="graph-example" hidden>
+            <div class="subpane-head"><h3>Follow the money through two hubs</h3><span>14 transfers</span></div>
+            <p>Three payers fund each hub. Each hub forwards money to three recipients, and one recipient pays a fourth account. Flink detects fan-in and rapid relays. Oracle follows the outgoing transfers to calculate graph signals.</p>
+            <button type="button" class="primary action" id="run-graph">Run graph example <span aria-hidden="true">→</span></button>
+          </section>
+          <div class="tab-explanation" data-explanation="Oracle" hidden role="status"><strong id="graph-state"></strong><p id="graph-hint"></p></div>
           <div id="stage-details" class="stage-details" aria-label="Stage counters"></div>
           <div id="decision-mix" aria-label="Decision outcomes for this run" hidden></div>
           <div id="flink-jobs" class="stage-jobs" aria-label="Flink job operators" hidden></div>
           <ul id="checks" aria-label="Observation evidence"></ul>
           <section class="subpane" id="revision-example" hidden>
             <div class="subpane-head"><h3>Follow one payment</h3><span>5 inputs</span></div>
-            <p>Post a payment, retry it, change its amount at the same revision, reverse it, then resend the old revision. Open Input decisions to see which two revisions changed the graph.</p>
+            <p>Post a payment, retry it, change its amount at the same revision, reverse it, then resend the old revision. This example creates no graph seed. Choose Oracle graph to run the two-hub example.</p>
             <button class="primary action" id="run-revisions" type="button">Run revision example <span aria-hidden="true">→</span></button>
           </section>
           <section class="subpane" id="service-monitor" hidden>

@@ -100,7 +100,7 @@ public final class SignalAudit {
                         OR NOT JSON_EQUAL(a.payload,j.body ERROR ON ERROR)
                         OR NOT JSON_EQUAL(a.stored_payload,j.body ERROR ON ERROR)
                     """, range.topic(), range.partition(), range.from(), next)) {
-                check.setCharacterStream(5, new StringReader(payload), payload.length());
+                check.setClob(5, new StringReader(payload), payload.length());
                 try (ResultSet row = check.executeQuery()) {
                     row.next();
                     if (row.getLong(1) != 0) {

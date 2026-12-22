@@ -169,7 +169,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible, input:focus-visibl
 #decision-mix span { border-radius: .4rem; font-size: .76rem; font-weight: 650; color: var(--orange); background: var(--pale-orange); padding: .35rem .55rem; }
 #decision-mix [data-outcome="ACCEPTED"] { background: var(--pale-mint); color: var(--mint); }
 #decision-mix [data-outcome="DUPLICATE"] { background: var(--pale-sky); color: var(--sky); }
-#run-revisions { margin-top: .65rem; font-size: .8rem; }
+#graph-example { margin: 0 0 .85rem; background: #fffcf8; border-color: #f1d4be; }
+#graph-state, #graph-hint { overflow-wrap: anywhere; }
+#run-graph, #run-revisions { margin-top: .65rem; font-size: .8rem; }
 #monitor-values { margin-block: .62rem; }
 #monitor-values .metric { background: #f5f9fe; border-color: #d6e5f7; }
 #monitor-status[data-warning="true"] { color: var(--orange); font-weight: 650; }

@@ -25,8 +25,8 @@ The browser disables the run and submit buttons while a request or run is active
 | **Connecting** | The runner is resolving Kafka topics and partitions and choosing the event-time range. |
 | **Publishing** | The producer is sending the input. Kafka acknowledgements increase **Published** and the per-partition counts. The observer can collect downstream records while publication continues. |
 | **Collecting evidence** | Publication has finished and the runner is collecting committed Kafka results and Oracle API observations. A windowed signal may appear after its watermark moves. |
-| **Run complete** | The guided run met its expected checks and received all closing markers. For a custom run, the runner observed all closing markers and then a quiet period of about 15 seconds without new matching Kafka output. |
-| **Observation ended** | The observation deadline expired. Inspect the partial results already captured. The demo default is 180 seconds from the post-publication observation phase. A service can publish a later result after the dashboard stops collecting. |
+| **Run complete** | The guided run met its expected checks and received all closing markers. For a custom run, the runner observed all closing markers and then a quiet period of about 15 seconds without new matching Kafka output. When a graph seed arrives the observer also waits for a graph signal, up to the capture deadline. The graph example uses its own checks described below. |
+| **Observation ended** | The observation deadline expired. Inspect the partial results already captured. The demo default is 360 seconds from the post-publication observation phase. A service can publish a later result after the dashboard stops collecting. |
 | **Run failed** | The runner stopped on an error. Read the text under the status and use the service dashboards or logs to locate the stage. |
 | **Stopping** | The server has received a cancellation request. The Stop button stays disabled during cancellation. Pending acknowledgements may still change the counts. |
 | **Stopped** | The runner ended after a stop request or interruption. Already acknowledged records remain in Kafka. |
@@ -135,7 +135,7 @@ The counters in this tab show **Published**, **Canonical**, **Rejected**, **Edge
 | **Lifecycle and deduplication** | Published, canonical, and rejected counts. | For the guided fixture, check 25 published and 24 canonical. For a custom stream, observing accepted canonical evidence is enough to mark the row observed. |
 | **Rejected or late records** | A bounded sample of Kafka source positions and reasons. Source positions have topic, partition, and offset. | Rejection can mean a raw record was invalid or that its time was behind the online watermark. A late revision can still be counted as canonical and can still update the graph. The guided run can complete with zero rejections. |
 | **Transfer and device edge deactivations** or **Graph edge projection** | From, To, Relationship, and State for captured edges. Raw evidence provides the edge ID, transaction ID, revision, and event time. | The guided check looks for reversal deactivations in both transfer and shared-device relationships. Custom runs expose a sample of edge revisions, including active or inactive edges. Higher revisions for one edge ID change its projected state. |
-| **Oracle property graph query** | A neighborhood sample read through the Oracle-backed API. | The guided run queries a fixture hub. A custom run queries the first posted sender seen by the capture. The dashboard requests up to 20 edges. A small or empty sample can reflect that subject, the cutoff, and graph limits. |
+| **Oracle property graph query** | A neighborhood sample read through the Oracle-backed API. | The guided run queries a fixture hub. A custom run starts with the first posted sender. The first active graph seed selects the hub for subsequent queries. The dashboard requests up to 20 edges. A small or empty sample can reflect that subject, the cutoff, and graph limits. |
 | **Oracle signal lookup** | The signal ID and revision read back from Oracle and its numeric features. | Compare its ID and revision with published graph evidence. It confirms the service stored and returned a selected graph signal. |
 | **Combined online and graph vector** or **Materialized feature vector** | A Kafka feature snapshot for a subject, with its scoped feature count and nested signal records. | The guided run requires a sample combining online and graph evidence. Custom runs can show the first matching vector and prefer a combined sample if one arrives. Each member keeps its own time and scope. Several revisions can belong to the same subject. |
 
@@ -164,9 +164,24 @@ Open **Input decisions** and compare transaction ID, revision, status, amount in
 
 ### Oracle graph
 
+**Run graph example** publishes 14 transfers through the live pipeline. Each of two hubs receives payments from three senders, forwards money to three recipients, and reaches a further account through one recipient. Compare the two **Fan in** and **Rapid relays** counters with the graph outputs. One active signal of either kind can seed many observations. The example waits for all closing markers, a stored seed, a returned neighborhood, a stored graph signal, all eight graph signal types and the optional nearest-neighbor measurement when enabled.
+
+| Display | What to check |
+| --- | --- |
+| Ready | Start the graph example or the full guided scenario. |
+| Waiting for Flink | Check decisions and canonical revisions. Kafka outputs become visible after successful checkpoints. |
+| Awaiting seed | Look for active fan-in or rapid relay evidence. A single payment with retries cannot produce either pattern. |
+| Awaiting storage | The service has yet to confirm the seed. Compare edge and online write counts with retries. Review the projection log for JDBC codes. |
+| Awaiting result | Inspect projected edges, barrier waits and graph retries. Confirm whether results are reaching Kafka. |
+| Graph signals received | Open a graph observation for its features. Check **Pipeline → Oracle signal lookup** to confirm the database read. |
+
+**Edges written**, **Online written**, **Edge retries** and **Online retries** reflect service projection totals across all runs. **Edge lag** and **Online lag** show the largest reported partition lag across the workers for that topic. These readings can lag behind a poll or include earlier runs. A dash means no valid sample is available. **Graph retries** counts failures inside the worker. Compare successive readings. A past retry can remain visible after a service recovers.
+
 **Graph signals** counts matched graph-topic records. **Sampled edges** counts the API neighborhood rows the dashboard captured. These values refer to different operations. One seed can produce a summary and multiple target observations. The API sample is a verification query for a subject. Each graph detector can work from its own bounded neighborhood at the seed's event time.
 
 Open a graph row to inspect the seed or target subject, scope, coverage, evidence IDs, and metrics. Compare taint scores and PageRank ranks within the same seed and sample. Read landmark distance in hops, temporal label outputs in their local graph context, and nearest-neighbor distance as vector similarity. The structural embedding computes the graph vector. The nearest-neighbor row is based on a distance field in the embedding signal. A lower distance indicates more similar vectors for the selected comparison. Treat every output as detector evidence for downstream evaluation. [Oracle detector reference](oracle-detectors.md)
+
+**Pending in Oracle** shows outstanding fan-in and rapid relay revisions for the whole deployment. Each queue is sampled every 15 seconds in the demo, including leased requests and requests in the settle delay. A busy rapid relay queue can coexist with a short fan-in queue because the worker allocates slots to each algorithm. The optional scan is disabled outside Compose unless `GRAPH_BACKLOG_CRON` is set.
 
 **Graph worker** shows service totals since startup. **Barrier waits** counts polls blocked while Oracle catches up with the required graph edges. **Seeds staged** counts seed analyses committed to Oracle. **Results published** counts outbox records acknowledged by Kafka and marked published. One seed can produce multiple results. If waits keep growing while staging stalls, inspect the edge projection and quarantine. These totals update even after the current run finishes.
 
@@ -214,6 +229,7 @@ The browser requests the current run again about one second after each response 
 | --- | --- |
 | `GET /revisions.jsonl` | Load the five example records for isolated replay through the JSON Lines endpoint. |
 | `GET /api/demo/run` | Read the latest run. A pending browser submission temporarily suppresses status refresh. |
+| `POST /api/demo/graph` | Start the two-hub example for Oracle graph analysis. |
 | `POST /api/demo/run`, `DELETE /api/demo/run` | Start the guided fixture or request cancellation. |
 | `POST /api/demo/generate` | Submit generator count, account population, seed, distribution, pacing and partition strategy. |
 | `POST /api/demo/transaction?replay=true`, `POST /api/demo/jsonl?replay=true` | Send a JSON object or a newline-delimited body. Clearing replay sends `false`. |

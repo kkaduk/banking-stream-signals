@@ -53,8 +53,7 @@ public record Scenario(String runId, List<TransactionEvent> transactions, Map<St
                 2500, "PLN", "DECLINED", null));
         events.add(event(prefix, start + 15_000, "retry", 1, "retry-account", "checkout",
                 2500, "PLN", "POSTED", null));
-        hub(prefix, start, events, "a", 20, "shared-device");
-        hub(prefix, start, events, "b", 90, "shared-device-b");
+        events.addAll(graphPayments(runId, start));
 
         events.add(posted(prefix, start, 170, "circle-a-b", "ring-a", "ring-b", 10_000, null));
         events.add(posted(prefix, start, 173, "circle-b-c", "ring-b", "ring-c", 9800, null));
@@ -90,6 +89,15 @@ public record Scenario(String runId, List<TransactionEvent> transactions, Map<St
         }
         int separator = subjectId.indexOf(':');
         return separator >= 0 && subjectId.startsWith(runId + "~", separator + 1);
+    }
+
+    /** Two comparable collection hubs with outgoing transfers for Oracle graph analysis. */
+    static List<TransactionEvent> graphPayments(String runId, long start) {
+        validateRunId(runId);
+        List<TransactionEvent> events = new ArrayList<>();
+        hub(runId + "~", start, events, "a", 20, "shared-device");
+        hub(runId + "~", start, events, "b", 90, "shared-device-b");
+        return List.copyOf(events);
     }
 
     private static void hub(String prefix, long start, List<TransactionEvent> events, String name,

@@ -28,6 +28,19 @@ public final class GraphQueue {
 
     public record Claim(Signal signal, long token) {}
 
+    /** All unprocessed revisions for a seed family, including leases and the settle delay. */
+    public long pendingSeeds(String algorithm) throws SQLException {
+        return store.write(c -> {
+            try (PreparedStatement query = store.statement(c, """
+                    SELECT COUNT(*) FROM bs_signal_current
+                    WHERE pending_algorithm=? AND signal_id NOT LIKE 'GRAPH:%'
+                    """, algorithm); ResultSet rows = query.executeQuery()) {
+                rows.next();
+                return rows.getLong(1);
+            }
+        });
+    }
+
     public List<Claim> seeds(String algorithm, long delay, int limit) throws SQLException {
         return claim("SEED", limit, """
                 SELECT r.payload FROM bs_signal_current s JOIN bs_signal_revision r

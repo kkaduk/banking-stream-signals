@@ -52,6 +52,8 @@ final class DemoEvidence {
     private long firstEventTime;
     private long lastEventTime;
     private String graphSubject;
+    private Signal graphSeed;
+    private Signal oracleSeed;
     private Signal firstGraphSignal;
     private FeatureVector vector;
     private boolean combinedVector;
@@ -208,6 +210,14 @@ final class DemoEvidence {
         if (!expectedTopic || !signal.active()) {
             return;
         }
+        if (graphSeed == null && ("FAN_IN".equals(algorithm) || "RAPID_RELAY".equals(algorithm))) {
+            graphSeed = signal;
+            if (!signal.subjectId().equals(graphSubject)) {
+                // Keep the API sample and the first observed seed on the same hub.
+                graphSubject = signal.subjectId();
+                oracleEdges = List.of();
+            }
+        }
         if (firstGraphSignal == null && topic.equals(Topics.GRAPH_SIGNALS)) {
             firstGraphSignal = signal;
         }
@@ -262,6 +272,29 @@ final class DemoEvidence {
 
     private static String lifecycleIdentity(TransactionEvent event) {
         return event.transactionId() + "/" + event.revision();
+    }
+
+    Signal graphSeed() {
+        return graphSeed;
+    }
+
+    boolean needsOracleSeed() {
+        return graphSeed != null && oracleSeed == null;
+    }
+
+    void storedSeed(Signal seed) {
+        oracleSeed = seed;
+    }
+
+    boolean graphExampleComplete() {
+        return graphSeed != null && oracleSeed != null && !oracleEdges.isEmpty() && oracleSignal != null
+                && Scenario.GRAPH_ALGORITHMS.stream().allMatch(signals::containsKey)
+                && (!annEnabled || signals.containsKey(ANN));
+    }
+
+    boolean customCaptureComplete(boolean quiet) {
+        // A slow asynchronous graph worker can be silent for longer than the ordinary quiet period.
+        return quiet && (graphSeed == null || firstGraphSignal != null);
     }
 
     Signal publishedGraphSignal() {
@@ -383,7 +416,7 @@ final class DemoEvidence {
         return new Snapshot(runId, state, message, published, canonicalCount,
                 lastEventTime, subjects, List.copyOf(transactions), checks(),
                 Collections.unmodifiableMap(new LinkedHashMap<>(signals)), List.copyOf(changes.values()),
-                oracleEdges, oracleSignal, vector, metrics, List.copyOf(rejections),
+                oracleEdges, oracleSignal, graphSeed, oracleSeed, vector, metrics, List.copyOf(rejections),
                 new Coverage(outcomes, firstPosts, reasons, decisions, issues));
     }
 
@@ -449,7 +482,8 @@ final class DemoEvidence {
     record Snapshot(String runId, String state, String message, int published, int canonical,
                     long asOf, Map<String, String> subjects, List<TransactionEvent> transactions,
                     List<Check> checks, Map<String, Signal> signals, List<GraphEdge> edgeChanges,
-                    List<GraphEdge> oracleEdges, Signal oracleSignal, FeatureVector vector, RunMetrics metrics,
+                    List<GraphEdge> oracleEdges, Signal oracleSignal, Signal graphSeed, Signal oracleSeed,
+                    FeatureVector vector, RunMetrics metrics,
                     List<RejectedRecord> rejections, Coverage coverage) {
         static Snapshot beforeRun(String id, String state, String message, boolean annEnabled) {
             return beforeRun(id, state, message, annEnabled, RunMetrics.empty(GUIDED_MODE));
@@ -462,7 +496,7 @@ final class DemoEvidence {
         static Snapshot beforeRun(String id, String state, String message, boolean annEnabled, RunMetrics metrics) {
             boolean customStream = !GUIDED_MODE.equalsIgnoreCase(metrics.mode());
             return new Snapshot(id, state, message, 0, 0, 0, Map.of(), List.of(), expected(annEnabled, customStream),
-                    Map.of(), List.of(), List.of(), null, null, metrics, List.of(),
+                    Map.of(), List.of(), List.of(), null, null, null, null, metrics, List.of(),
                     new Coverage(Map.of(), 0, Map.of(), List.of(), List.of()));
         }
     }

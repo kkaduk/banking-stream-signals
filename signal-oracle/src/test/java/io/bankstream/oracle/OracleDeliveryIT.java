@@ -39,6 +39,23 @@ class OracleDeliveryIT {
     }
 
     @Test
+    void acceptsLargeRawBatchesAndVerifiesTheirDecisions() throws Exception {
+        var raw = projection.claim(Topics.RAW, partition, 0, 100, null);
+        var decisions = projection.claim(Topics.DECISIONS, partition, 0, 100, null);
+        var batch = java.util.stream.IntStream.range(0, 100)
+                .mapToObj(i -> item(Topics.RAW, i, run.repeat(12))).toList();
+        var results = java.util.stream.IntStream.range(0, 100)
+                .mapToObj(i -> item(Topics.DECISIONS, i, new io.bankstream.contracts.InputDecision(
+                        Topics.RAW + ":" + partition + ":" + i, 100, "INVALID", "INVALID_JSON_OR_FIELDS", null, false)))
+                .toList();
+        assertTrue(Json.write(batch).length() > 32767);
+        assertEquals(100, projection.project(raw, 100, batch).written());
+        projection.project(decisions, 100, results);
+        var audit = new SignalAudit(store);
+        assertTrue(audit.verify(audit.range(Topics.RAW, partition, 0, 100), 100, batch));
+    }
+
+    @Test
     void refusesReusedOffsetsAndIncompleteManifests() throws Exception {
         projection.bind(run, "cluster", "first");
         projection.bind(run, "cluster", "first");
@@ -99,6 +116,7 @@ class OracleDeliveryIT {
                 Map.of(), List.of("tx"), false);
         store.recordSignal(seed);
         var claim = queue.seeds(seed.algorithm(), 0, 1).get(0);
+        assertEquals(1, queue.pendingSeeds(seed.algorithm()));
         assertTrue(competitor.seeds(seed.algorithm(), 0, 1).isEmpty());
         Signal target = new Signal("GRAPH:" + run, "GRAPH_TAINT", seed.subjectId(), null, 100, 1, true,
                 Map.of(), List.of("tx"), false);

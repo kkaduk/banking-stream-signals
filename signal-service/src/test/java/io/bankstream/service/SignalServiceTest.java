@@ -19,6 +19,12 @@ class SignalServiceTest {
     @Autowired private MeterRegistry meters;
 
     @Test
+    void reportsWrappedSqlCodesWithoutIncludingPayloads() {
+        var error = new IllegalStateException("private data", new java.sql.SQLException("private data", "99999", 1461));
+        assertEquals("SQLException code=1461", KafkaProjection.failureSummary(new java.sql.SQLException(error)));
+    }
+
+    @Test
     void invalidQueriesAreRejectedBeforeOpeningAJdbcConnection() throws Exception {
         MockMvc mvc = MockMvcBuilders.webAppContextSetup(context).build();
         assertEquals(400, mvc.perform(get("/api/v1/entities/ACCOUNT:one/features")

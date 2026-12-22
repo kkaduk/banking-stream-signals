@@ -105,6 +105,34 @@ docker compose -f signal-demo/compose.yaml exec -T --user oracle -e DEMO_ENABLE_
   oracle bash /demo/init.sh --local
 ```
 
+## Recover missing Oracle graph results
+
+If the guided run shows **Fan-in** or **Rapid relay**, but no stored edges or graph signals, open **Oracle graph**. A successful readiness probe confirms connectivity. Check **Edges written** and **Online written** for actual Oracle writes. If retries rise while writes stay at zero, inspect the service logs for the projection topic, phase and JDBC error code. Repeating the scenario adds work to the same queue.
+
+After updating the Oracle projection code, rebuild both the service and dashboard. Run from the repository root with the same Compose credentials used for Oracle. The following preserves the Kafka, Flink, and Oracle volumes and leaves the running Flink jobs in place.
+
+```bash
+mvn verify &&
+docker compose -f signal-demo/compose.yaml build signal-service demo &&
+docker compose -f signal-demo/compose.yaml up -d --no-deps --wait --wait-timeout 150 signal-service &&
+docker compose -f signal-demo/compose.yaml up -d --no-deps --wait demo
+```
+
+An older service image can resume with smaller batches by setting `DEMO_PROJECTION_BATCH_SIZE=5` when recreating `signal-service`. Confirm that your shell or Compose environment still supplies the current Oracle password before recreating any service. On `ORA-28000`, follow [account recovery](#recover-a-locked-oracle-application-account).
+
+Check progress twice, a few seconds apart. The counters cover all runs since service startup. The projection resumes at its stored offsets, so older events may arrive first.
+
+```bash
+curl -fsS http://127.0.0.1:8086/actuator/prometheus |
+  grep -E '^bank_signals_(projection_(records|retries)_total.*(graph.edges.v1|signals.online.v1)|graph_.*_total)'
+docker compose -f signal-demo/compose.yaml logs --since 2m --no-color signal-service |
+  grep -E 'Projection retry|Graph worker retry|Seed will be retried' | tail -15
+```
+
+### Run the Oracle graph example
+
+Choose **Oracle graph → Run graph example** after the service can write edges and online signals. This publishes 14 synthetic transfers through Kafka and Flink, with three senders and three recipients per hub plus one onward transfer from each group. Watch **Fan in** and **Rapid relays** first. Then check **Sampled edges**, **Graph signals** and the individual algorithms. The dashboard reads live results only. The five-input revision example in Coverage cannot trigger graph analysis.
+
 ## Update an existing demo dashboard
 
 If both Flink jobs and the service already run the backend with decision and repair topics, rebuild just the demo from the repository root. Finish any active run first. Restarting the dashboard clears its current sample.
@@ -198,11 +226,12 @@ In `FREEPDB1`, the current projection archives raw Kafka input in `SIGNAL_APP.BS
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |
 | `DEMO_KAFKA_HEAP_OPTS` | `-Xms512m -Xmx2g`. Export an override or set it in the Compose environment file if Kafka needs more heap to load retained broker state. |
-| `DEMO_WAIT_SECONDS` | 180 seconds to collect evidence after publication. Increase it on a slow development machine. |
+| `DEMO_WAIT_SECONDS` | 360 seconds to collect evidence after publication. Increase it on a slow development machine. |
 | `DEMO_KAFKA_PARTITIONS` | Six partitions for newly created demo topics and the target count for explicit raw topic expansion. |
+| `DEMO_CHECKPOINT_INTERVAL_MS`, `DEMO_CHECKPOINT_TIMEOUT_MS`, `DEMO_TRANSACTION_TIMEOUT_MS` | 5,000, 180,000 and 600,000 ms on new Flink submissions. Existing jobs keep their settings. The submitter skips active job names. |
 | `DEMO_FLINK_PARALLELISM` | Two slots per new job. Existing jobs keep their submitted parallelism. |
 | `DEMO_FLINK_SLOTS`, `DEMO_FLINK_TM_MEMORY` | Four task slots and 1728m per TaskManager. Allocate at least twice the configured job parallelism across TaskManagers so both demo jobs can run. Increase memory when allocating more slots. |
-| `DEMO_PROJECTION_WORKERS`, `DEMO_PROJECTION_BATCH_SIZE`, `DEMO_ORACLE_POOL_SIZE` | One worker per projection topic, 100 records per poll and eight database connections. These affect Oracle catch-up under load. |
+| `DEMO_PROJECTION_WORKERS`, `DEMO_PROJECTION_BATCH_SIZE`, `DEMO_ORACLE_POOL_SIZE` | One worker per projection topic, five records per poll and eight database connections. The small default limits the size of JSON batches sent to Oracle Free. Increase it after validating the service against your database and payload sizes. These affect Oracle catch-up under load. |
 
 ### Recover from Kafka heap exhaustion
 

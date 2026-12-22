@@ -8,16 +8,19 @@ import io.bankstream.oracle.GraphQueue;
 import io.bankstream.oracle.OracleGraphAnalytics;
 import io.bankstream.oracle.OracleSignalStore;
 import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.annotation.PreDestroy;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.stream.Collectors;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
@@ -51,6 +54,7 @@ final class GraphWorker {
     private final Counter outputPublished;
     private final Counter outputBacklog;
     private final Counter failures;
+    private final Map<String, AtomicLong> backlog = new HashMap<>();
 
     GraphWorker(GraphSettings settings, KafkaSettings kafka, OracleSignalStore store, KafkaProducer<String, String> producer,
                 MeterRegistry meters) {
@@ -92,7 +96,26 @@ final class GraphWorker {
             Thread.currentThread().interrupt();
         } catch (Exception failure) {
             failures.increment();
-            LOG.warn("Graph worker retry failure={}", failure.getClass().getSimpleName());
+            LOG.warn("Graph worker retry failure={}", KafkaProjection.failureSummary(failure));
+        }
+    }
+
+    // Opt in on the demo. Avoid extra database queries on production scrapes.
+    @Scheduled(cron = "${signals.graph.backlog-cron:-}")
+    void sampleBacklog() {
+        for (String algorithm : settings.seedAlgorithms()) {
+            AtomicLong count = backlog.computeIfAbsent(algorithm, name -> {
+                AtomicLong value = new AtomicLong(-1);
+                Gauge.builder("bank.signals.graph.pending", value, AtomicLong::doubleValue)
+                        .tag("algorithm", name).register(meters);
+                return value;
+            });
+            try {
+                count.set(queue.pendingSeeds(algorithm));
+            } catch (SQLException failure) {
+                count.set(-1);
+                LOG.warn("Cannot sample graph backlog algorithm={} code={}", algorithm, failure.getErrorCode());
+            }
         }
     }
 
@@ -133,7 +156,7 @@ final class GraphWorker {
                 }
             } catch (SQLException | RuntimeException failure) {
                 failures.increment();
-                LOG.warn("Seed will be retried after lease expiry failure={}", failure.getClass().getSimpleName());
+                LOG.warn("Seed will be retried after lease expiry failure={}", KafkaProjection.failureSummary(failure));
             } finally {
                 sample.stop(analysisTime);
             }

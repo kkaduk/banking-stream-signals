@@ -99,6 +99,21 @@ final class KafkaProjection implements SmartLifecycle {
         return running;
     }
 
+    // Driver exceptions may include SQL or record content. Keep only the class and vendor code.
+    static String failureSummary(Throwable failure) {
+        Throwable current = failure;
+        String summary = failure.getClass().getSimpleName();
+        for (int depth = 0; depth < 12 && current != null; depth++, current = current.getCause()) {
+            if (current instanceof SQLException sql) {
+                summary = sql.getClass().getSimpleName() + " code=" + sql.getErrorCode();
+                if (sql.getErrorCode() != 0) {
+                    break;
+                }
+            }
+        }
+        return summary;
+    }
+
     private final class Worker implements Runnable, ConsumerRebalanceListener {
         private final Map<TopicPartition, Cursor> cursors = new HashMap<>();
         private final String role;
@@ -165,6 +180,7 @@ final class KafkaProjection implements SmartLifecycle {
         public void run() {
             long delay = 1_000;
             while (running && !Thread.currentThread().isInterrupted()) {
+                String phase = "connect";
                 try {
                     cursors.clear();
                     var properties = settings.consumerProperties(role);
@@ -173,7 +189,9 @@ final class KafkaProjection implements SmartLifecycle {
                     consumer = new KafkaConsumer<>(properties);
                     consumer.subscribe(List.of(topic), this);
                     while (running) {
+                        phase = "poll-or-assign";
                         ConsumerRecords<String, byte[]> batch = consumer.poll(POLL_TIMEOUT);
+                        phase = "project";
                         updateLag();
                         if (process(batch)) {
                             delay = 1_000;
@@ -187,7 +205,7 @@ final class KafkaProjection implements SmartLifecycle {
                     Thread.currentThread().interrupt();
                 } catch (Exception failure) {
                     retries.increment();
-                    LOG.warn("Projection retry topic={} failure={}", topic, failure.getClass().getSimpleName());
+                    LOG.warn("Projection retry topic={} phase={} failure={}", topic, phase, failureSummary(failure));
                 } finally {
                     disconnect();
                 }

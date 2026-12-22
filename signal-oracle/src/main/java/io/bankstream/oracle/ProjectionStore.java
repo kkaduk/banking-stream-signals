@@ -153,7 +153,8 @@ public final class ProjectionStore {
                       rev NUMBER PATH '$.revision', at_ms NUMBER PATH '$.eventTime',
                       result_code VARCHAR2(40 CHAR) PATH '$.outcome', body CLOB PATH '$.payload')) j
                     """, cursor.topic(), cursor.partition(), batch)) {
-                insert.setCharacterStream(4, new StringReader(input), input.length());
+                // Keep the JSON_TABLE bind a CLOB even when a batch exceeds the SQL string limit.
+                insert.setClob(4, new StringReader(input), input.length());
                 if (insert.executeUpdate() != deliveries.size()) {
                     throw new SQLException("Incomplete delivery journal");
                 }

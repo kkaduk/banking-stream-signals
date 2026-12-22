@@ -182,6 +182,53 @@ class DemoEvidenceTest {
     }
 
     @Test
+    void graphRunWaitsForOracleAndProbesTheFlinkHubInsteadOfTheFirstPayer() {
+        var request = DemoRunner.Request.graph();
+        var payments = Scenario.graphPayments(scenario.runId(), 600000);
+        assertEquals(14, payments.size());
+        assertEquals(payments.size(), request.planned());
+        var graph = new DemoEvidence(scenario.runId(), true, false);
+        payments.forEach(graph::registerInput);
+        graph.storedNeighborhood(List.of(edge("payer-edge", "TRANSFER", true)));
+        assertTrue(graph.customCaptureComplete(true));
+        String hub = scenario.subjects().get("hub-a");
+        Signal seed = signal("seed", "FAN_IN", hub, "INCOMING:PLN", Map.of());
+        graph.accept(Topics.SIGNALS, Json.write(seed));
+        assertEquals(hub, graph.graphSubject());
+        assertTrue(graph.needsOracleGraph());
+        assertTrue(graph.needsOracleSeed());
+        assertFalse(graph.customCaptureComplete(true));
+        graph.storedSeed(seed);
+        graph.storedNeighborhood(List.of(edge("hub-edge", "TRANSFER", true)));
+        for (String id : Scenario.GRAPH_ALGORITHMS) {
+            graph.accept(Topics.GRAPH_SIGNALS, Json.write(signal("GRAPH:" + id, id, hub, null, Map.of())));
+        }
+        assertTrue(graph.customCaptureComplete(true));
+        assertFalse(graph.graphExampleComplete());
+        graph.storedSignal(graph.publishedGraphSignal());
+        assertTrue(graph.graphExampleComplete());
+        assertEquals(seed, graph.snapshot("COMPLETE", "", 14).oracleSeed());
+    }
+
+    @Test
+    void separatesProjectionWritesFromRetriesAndOtherTopics() {
+        var metrics = DemoSystem.serviceMetrics("""
+                bank_signals_projection_records_total{application="signal-service",outcome="written",topic="graph.edges.v1"} 0.0
+                bank_signals_projection_records_total{topic="graph.edges.v1",outcome="rejected"} 7
+                bank_signals_projection_retries_total{application="signal-service",topic="graph.edges.v1"} 342
+                bank_signals_projection_records_total{topic="signals.online.v1",outcome="written"} 20
+                bank_signals_projection_retries_total{topic="signals.repair.v1"} 13
+                bank_signals_projection_lag{topic="graph.edges.v1",worker="0"} 4932
+                bank_signals_projection_lag{topic="graph.edges.v1",worker="1"} 200
+                bank_signals_projection_lag{topic="signals.online.v1",worker="0"} -1
+                bank_signals_graph_pending{algorithm="FAN_IN",application="signal-service"} 884
+                bank_signals_graph_pending{algorithm="RAPID_RELAY",application="signal-service"} 24888
+                """);
+        assertEquals(Map.of("edges_written", 0L, "edges_retries", 342L, "online_written", 20L,
+                "edges_lag", 4932L, "fan_in_pending", 884L, "rapid_relay_pending", 24888L), metrics);
+    }
+
+    @Test
     void exposesOnlyKnownServiceMetricsAndPreservesUnknownValuesAsMissing() {
         var metrics = DemoSystem.serviceMetrics("""
                 # HELP bank_signals_repair_open Open issues

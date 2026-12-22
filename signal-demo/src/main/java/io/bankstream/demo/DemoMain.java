@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 public final class DemoMain {
     private static final String RUN_PATH = "/api/demo/run";
+    private static final String GRAPH_PATH = "/api/demo/graph";
     private static final String GENERATE_PATH = "/api/demo/generate";
     private static final String TRANSACTION_PATH = "/api/demo/transaction";
     private static final String JSONL_PATH = "/api/demo/jsonl";
@@ -40,7 +41,7 @@ public final class DemoMain {
     private DemoMain() {
         annEnabled = Boolean.parseBoolean(env("DEMO_ENABLE_ANN", "true"));
         runner = new DemoRunner(brokers, signalApi,
-                Duration.ofSeconds(boundedInt("DEMO_WAIT_SECONDS", 180, 10, 900)), annEnabled);
+                Duration.ofSeconds(boundedInt("DEMO_WAIT_SECONDS", 360, 10, 900)), annEnabled);
         latest = new AtomicReference<>(DemoEvidence.Snapshot.beforeRun(null, "READY",
                 "Run the synthetic transaction scenario to collect evidence.", annEnabled));
     }
@@ -92,7 +93,7 @@ public final class DemoMain {
                 String path = exchange.getRequestURI().getPath();
                 switch (path) {
                     case RUN_PATH -> handleRun(exchange, worker);
-                    case GENERATE_PATH, TRANSACTION_PATH, JSONL_PATH -> startRun(exchange, worker, path);
+                    case GRAPH_PATH, GENERATE_PATH, TRANSACTION_PATH, JSONL_PATH -> startRun(exchange, worker, path);
                     case SYSTEM_PATH -> {
                         if ("GET".equals(exchange.getRequestMethod())) {
                             json(exchange, 200, system.status());
@@ -155,6 +156,7 @@ public final class DemoMain {
         try {
             request = switch (path) {
                 case RUN_PATH -> DemoRunner.Request.guided();
+                case GRAPH_PATH -> DemoRunner.Request.graph();
                 case GENERATE_PATH -> {
                     byte[] data = exchange.getRequestBody().readNBytes(8193);
                     if (data.length > 8192) {

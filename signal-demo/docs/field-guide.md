@@ -63,7 +63,7 @@ Assume all four unique postings are eligible and in one pane, no other traffic f
 
 The two default starting observations are the relay and fan-in. Both start at B. With the full sample available B reaches C directly. A, D and E paid **into** B. They are not outward destinations. K9 was supplied by the payers, so the path B → K9 cannot be inferred. For this isolated graph each seed can produce five summaries and three target records for C. Expect up to 16 distinct built-in graph occurrences in this example. Redelivery can raise transport counts. A missing edge at evaluation can leave a seed with zero results. ANN may find another stored subject or no eligible candidate. The same seed subject is excluded.
 
-The Oracle property graph check for a custom file instead starts at the **first posted sender A**. Its sample can show A → B and A → K9. The difference from the graph worker's B → C sample is expected. The combined profile can retain several scoped features while replacing a prior result in the same family. Do not prescribe an exact vector publication count.
+The Oracle property graph check starts at the **first posted sender A**. When the dashboard receives the first active seed, it switches its query to B and discards any earlier sample from A. Look for B → C. The combined profile can retain several scoped features while replacing a prior result in the same family. Do not prescribe an exact vector publication count.
 
 ### Repeat with one change
 
@@ -129,7 +129,7 @@ The graph worker uses active edges in a 24-hour lookback. It follows outgoing tr
 - **Two counts look identical.** The two sketch rows share one wire algorithm. The ANN row reuses the embedding. The browser displays the count for the underlying algorithm, including matching deliveries, before the active sample filter. Do not sum the rows.
 - **The dialog does not change as counts rise.** The observer keeps the first matching active example per check. A later correction or withdrawal need not replace that example. Use the API and revision history to establish current state.
 - **The account is absent from the sample table.** Only the first 40 input records are kept for display. Copy full evidence IDs and look up the source. A bounded list is not proof of absence.
-- **Markers are complete but a graph row is missing.** The custom quiet period watches matching Kafka output. It does not wait for an empty Oracle work queue. Read the oldest pending work and the outbox before rerunning.
+- **Markers are complete but a graph row is missing.** A custom run with an active seed waits for at least one active graph result or the capture deadline. Other graph results can arrive after the quiet period. Read the oldest pending work and the outbox before rerunning.
 - **The same file gave different results.** Replay shifts all times by a common offset. It preserves durations but can move events across five-minute, hourly or daily boundaries. Namespacing also changes hashes, sketch estimates and tie breaks. Without isolation, older state and the live watermark can suppress results.
 - **A result appears unrelated.** Run filtering uses typed subject prefixes or matching transaction/evidence IDs. Rejection attribution uses raw partition offset spans. Other writers inside those spans can contaminate a demo. Use a dedicated test stream and do not enter production identifiers.
 

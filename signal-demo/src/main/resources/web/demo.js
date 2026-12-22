@@ -283,11 +283,63 @@ function outputs(topic) {
 
 function checkStatus(check) {
   if (check.observed) return "Observed";
-  if (view.state === "READY" || activeStates.has(view.state)) return "Pending";
+  if (view.state === "READY") return "Ready";
+  if (check.stage === "Oracle") {
+    if (!activeStates.has(view.state)) {
+      if (!view.graphSeed && !outputs(topics.graph)) return "No seed";
+      return view.state === "INCOMPLETE" ? "Not captured" : "No match";
+    }
+    if (!view.graphSeed && !outputs(topics.graph)) return "Awaiting seed";
+    if (!view.oracleSeed && !outputs(topics.graph)) return "Awaiting storage";
+    return "Awaiting result";
+  }
+  if (activeStates.has(view.state)) return "Pending";
   return view.metrics?.mode === "GUIDED" && view.state === "INCOMPLETE" ? "Missing" : "No match";
 }
 
+function graphProgress() {
+  const active = activeStates.has(view.state);
+  const metrics = system?.metrics ?? {};
+  const seed = view.graphSeed;
+  const markers = view.metrics?.observedClocks + " / " + view.metrics?.expectedClocks;
+  if (view.state === "READY") return ["Ready for a graph example", "Run the example above or the full guided scenario. Each row opens an explanation and fills with live results."];
+  if (view.state === "FAILED") return ["Run failed", view.message];
+  if (outputs(topics.graph)) return ["Graph signals received", view.oracleSignal
+    ? "Oracle confirmed a published result. Open a row below to inspect the subject, scope and signal features."
+    : "Kafka has graph output. The dashboard has yet to confirm a matching result through the Oracle API."];
+  if (!outputs(topics.decisions) && !view.canonical) return [active ? "Waiting for Flink" : "No Flink output captured",
+    "Kafka acknowledged " + format(view.published) + " inputs. Check the transaction job and completed checkpoints in Flink."];
+  if (!seed) return [active ? "Looking for fan-in or a rapid relay" : "No graph seed captured",
+    "Closing markers · " + markers + ". Only active FAN_IN or RAPID_RELAY signals start the demo graph worker. The five-input revision example produces neither."];
+  const subject = seed.algorithm + " · " + seed.subjectId;
+  if (!system?.oracle?.reachable) return ["Oracle readiness unconfirmed", subject + ". Check signal-service readiness and the Oracle connection."];
+  if (!view.oracleSeed || !view.oracleEdges.length) {
+    const stalled = (metrics.online_retries > 0 && metrics.online_written === 0)
+      || (metrics.edges_retries > 0 && metrics.edges_written === 0);
+    return [stalled ? "Oracle writes are retrying" : active ? "Checking Oracle storage" : "Oracle storage unconfirmed",
+      subject + ". " + (view.oracleSeed ? "Seed stored. " : "Seed lookup unconfirmed. ")
+      + (view.oracleEdges.length ? "Neighborhood returned. " : "No neighborhood returned. ")
+      + (stalled ? "Inspect projection retries in the signal-service logs." : "Check the edge and online signal counters below.")];
+  }
+  if (active && metrics.edges_lag > 0 && metrics.bank_signals_graph_barrier_waits_total > 0) {
+    return ["Oracle is catching up on graph edges", subject + ". The slowest edge worker reports a lag of "
+      + format(metrics.edges_lag) + " offsets. The graph worker checks edge progress before analyzing a seed."];
+  }
+  return [active ? "Waiting for graph analysis" : "Graph output unconfirmed",
+    subject + ". The seed and neighborhood reached Oracle. Check barrier waits, graph retries and results published below."];
+}
+
+function renderGraphProgress() {
+  byId("graph-example").hidden = stage !== "Oracle";
+  if (stage !== "Oracle" || !view) return;
+  const [title, hint] = graphProgress();
+  setText(byId("graph-state"), title);
+  setText(byId("graph-hint"), hint + (view.state === "INCOMPLETE"
+    ? " Capture ended. Start a new example after the pipeline recovers to see fresh results." : ""));
+}
+
 function renderMonitor() {
+  renderGraphProgress();
   const panel = byId("service-monitor");
   const audit = stage === "Coverage";
   panel.hidden = !audit && stage !== "Oracle";
@@ -298,24 +350,31 @@ function renderMonitor() {
     unverified_offsets: metrics.bank_signals_audit_offsets_remaining,
     open_issues: metrics.bank_signals_repair_open
   } : {
+    edges_written: metrics.edges_written, edge_retries: metrics.edges_retries,
+    online_written: metrics.online_written, online_retries: metrics.online_retries,
+    edge_lag: metrics.edges_lag, online_lag: metrics.online_lag,
     barrier_waits: metrics.bank_signals_graph_barrier_waits_total,
+    graph_retries: metrics.bank_signals_graph_retries_total,
     seeds_staged: metrics.bank_signals_graph_seeds_staged_total,
     results_published: metrics.bank_signals_graph_outbox_published_total
   };
+  const queued = (count) => count == null ? "—" : format(count);
+  const backlog = "Pending in Oracle · Fan-in " + queued(metrics.fan_in_pending)
+    + " · Rapid relay " + queued(metrics.rapid_relay_pending);
   const status = byId("monitor-status");
   const missing = Object.values(values).every(value => value == null);
   const stale = scan > 0 && Date.now() / 1000 - scan > 180;
   setText(byId("monitor-title"), audit ? "Independent Oracle audit" : "Graph worker");
   status.dataset.warning = String(missing || (audit && (!scan || stale)));
   setText(status, missing ? "Service metrics unavailable. Check signal-service and its metrics endpoint."
-    : !audit ? "Totals since signal-service started."
+    : !audit ? backlog
     : !scan ? "Waiting for the first audit scan."
     : (stale ? "Scan overdue · " : "Last scan · ") + new Date(scan * 1000).toLocaleString());
   byId("monitor-values").replaceChildren(...metricTiles(Object.fromEntries(
     Object.entries(values).map(([name, value]) => [name, value ?? "—"]))));
   setText(byId("monitor-guide"), audit
     ? "The audit compares committed Kafka inputs and signals with Oracle receipts. Offsets can fall to zero while earlier issues remain open. A dash means the measurement is unavailable."
-    : "The worker waits for projected edges before processing seeds. One staged seed can produce several results through the Oracle outbox. Watch whether publications advance as waits rise.");
+    : "Pending counts include older runs. The worker takes requests from each queue separately. Lag is the largest reported offset gap. Other counters cover the service lifetime. A dash means no reading is available.");
 }
 
 function renderStage() {
@@ -337,9 +396,10 @@ function renderStage() {
       watermark_markers: (view.metrics?.observedClocks ?? 0) + " / " + (view.metrics?.expectedClocks ?? 0)},
     Pipeline: {published: view.published, canonical: view.canonical, rejected: outputs(topics.rejected),
       edge_changes: outputs(topics.edges), feature_vectors: outputs(topics.features)},
-    Oracle: {graph_signals: outputs(topics.graph), sampled_edges: view.oracleEdges.length}
+    Oracle: {fan_in: view.metrics?.algorithms?.FAN_IN ?? 0, rapid_relays: view.metrics?.algorithms?.RAPID_RELAY ?? 0,
+      sampled_edges: view.oracleEdges.length, graph_signals: outputs(topics.graph)}
   }[stage];
-  const key = JSON.stringify([stage, view.state, checks, stageCounters, view.metrics?.algorithms, view.coverage.outcomes]);
+  const key = JSON.stringify([stage, view.state, !!view.graphSeed, !!view.oracleSeed, checks, stageCounters, view.metrics?.algorithms, view.coverage.outcomes]);
   if (key === checkKey) return;
   checkKey = key;
   byId("revision-example").hidden = stage !== "Coverage";
@@ -387,7 +447,7 @@ function renderOverview() {
     ? format(outputs(topics.decisions)) + " decisions · " + format(outputs(topics.repairs)) + " issues"
     : "Waiting for decisions");
   setText(byId("stage-flink"), onlineCount ? format(onlineCount) + " online signals" : "Waiting for evidence");
-  setText(byId("stage-oracle"), graphCount ? format(graphCount) + " graph signals" : "Waiting for graph work");
+  setText(byId("stage-oracle"), graphCount ? format(graphCount) + " graph signals" : graphProgress()[0]);
   const counts = view.metrics?.partitions ?? {};
   const known = Array.isArray(system?.partitions) ? system.partitions.map(String) : [];
   const partitions = [...new Set([...known, ...Object.keys(counts)])].sort((a, b) => Number(a) - Number(b));
@@ -465,7 +525,7 @@ function renderInput() {
 
 function updateRunControls() {
   const active = activeStates.has(view?.state);
-  for (const id of ["run", "run-revisions", "generate", "send-transaction", "upload-jsonl"]) byId(id).disabled = requestPending || active;
+  for (const id of ["run", "run-graph", "run-revisions", "generate", "send-transaction", "upload-jsonl"]) byId(id).disabled = requestPending || active;
   byId("stop").hidden = !active;
   byId("stop").disabled = requestPending || view?.state === "STOPPING" || view?.state === "CANCELLING";
 }
@@ -484,7 +544,8 @@ function render(result) {
   const observed = view.checks.filter((check) => check.observed).length;
   const guided = view.metrics?.mode === "GUIDED";
   setText(byId("status"), stateLabels[view.state] ?? view.state);
-  setText(byId("status-detail"), view.message);
+  setText(byId("status-detail"), view.state === "INCOMPLETE" && view.graphSeed && !outputs(topics.graph)
+    ? "Flink found graph seeds, but capture ended before graph results arrived. Open Oracle graph for details." : view.message);
   setText(byId("published"), format(view.published));
   setText(byId("canonical"), format(view.canonical));
   setText(byId("count"), guided ? observed + " / " + view.checks.length : observed);
@@ -616,6 +677,7 @@ document.querySelectorAll("[data-preset]").forEach((button) => {
 });
 
 byId("run").addEventListener("click", () => send("/api/demo/run", "POST", "application/json", "{}"));
+byId("run-graph").addEventListener("click", () => send("/api/demo/graph", "POST", "application/json", "{}"));
 byId("run-revisions").addEventListener("click", async () => {
   try {
     const example = await fetch("/revisions.jsonl");
