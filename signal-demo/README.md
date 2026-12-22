@@ -180,11 +180,21 @@ In `FREEPDB1`, the current projection archives raw Kafka input in `SIGNAL_APP.BS
 | `DEMO_ORACLE_ADMIN_PASSWORD`, `DEMO_ORACLE_APP_PASSWORD` | Local demo defaults are in [compose.yaml](compose.yaml). Set overrides before starting Oracle with a new volume. |
 | `DEMO_PORT`, `DEMO_SERVICE_PORT`, `DEMO_FLINK_PORT` | Default host ports are 8082, 8086, and 8081. |
 | `DEMO_KAFKA_PORT`, `DEMO_ORACLE_PORT` | Default host ports are 9092 and 1521. |
+| `DEMO_KAFKA_HEAP_OPTS` | `-Xms512m -Xmx2g`. Export an override or set it in the Compose environment file if Kafka needs more heap to load retained broker state. |
 | `DEMO_WAIT_SECONDS` | 180 seconds to collect evidence after publication. Increase it on a slow development machine. |
 | `DEMO_KAFKA_PARTITIONS` | Six partitions for newly created demo topics and the target count for explicit raw topic expansion. |
 | `DEMO_FLINK_PARALLELISM` | Two slots per new job. Existing jobs keep their submitted parallelism. |
 | `DEMO_FLINK_SLOTS`, `DEMO_FLINK_TM_MEMORY` | Four task slots and 1728m per TaskManager. Allocate at least twice the configured job parallelism across TaskManagers so both demo jobs can run. Increase memory when allocating more slots. |
 | `DEMO_PROJECTION_WORKERS`, `DEMO_PROJECTION_BATCH_SIZE`, `DEMO_ORACLE_POOL_SIZE` | One worker per projection topic, 100 records per poll and eight database connections. These affect Oracle catch-up under load. |
+
+### Recover from Kafka heap exhaustion
+
+If Kafka logs `java.lang.OutOfMemoryError: Java heap space` while loading transaction state, recreate the broker with the updated heap setting. Compose reuses the existing Kafka volume. Start the projection service and dashboard after Kafka is healthy. [Docker Compose restart and volume behavior](https://docs.docker.com/reference/cli/docker/compose/up/)
+
+```bash
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 180 kafka &&
+docker compose -f signal-demo/compose.yaml up -d --wait --wait-timeout 150 signal-service demo
+```
 
 ### Expand a running demo from one Kafka partition
 
